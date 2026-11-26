@@ -278,3 +278,41 @@ test('notifications: welcome, password change, payment receipt, refund, cancella
   assert.ok(s3.some((x) => /Payment received for invoice/.test(x)), s3.join('|'));
   assert.ok(s3.some((x) => /Refund for invoice/.test(x)), s3.join('|'));
 });
+
+test('late fee: added once after the grace period by default, off / custom per client, mail log keeps the body, orders can be archived or deleted', async () => {
+  const c2 = S.client();
+  const reg = await c2.call('auth/register', { name: 'Late Payer', email: 'late@test.local', password: 'Latepass#12345' });
+  const uid = reg.json.user.id;
+  const yesterday = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  const inv = (await admin.call('admin/invoice-save', { uid, items: [{ desc: 'Svc', amount: 1000 }], status: 'due', dueDate: yesterday(10) })).json.invoice;
+  const b0 = S.mails.length;
+  await admin.call('admin/daily-run', {});
+  await wait(400);
+  let inv2 = (await admin.call('admin/items', undefined, { res: 'invoices' })).json.items.find((x) => x.id === inv.id);
+  assert.equal(inv2.amount, 1050, 'default 5% added');
+  assert.ok(inv2.items.some((i) => i.late));
+  assert.ok(S.mails.slice(b0).map(readMail).some((m) => /Late fee added/.test(m.subject) && m.to.includes('late@test.local')));
+  await admin.call('admin/daily-run', {});
+  inv2 = (await admin.call('admin/items', undefined, { res: 'invoices' })).json.items.find((x) => x.id === inv.id);
+  assert.equal(inv2.amount, 1050, 'only once');
+  // a client with late fees turned off is never charged
+  await admin.call('admin/user-update', { id: uid, lateFee: { mode: 'off' } });
+  const inv3 = (await admin.call('admin/invoice-save', { uid, items: [{ desc: 'Svc2', amount: 200 }], status: 'due', dueDate: yesterday(30) })).json.invoice;
+  await admin.call('admin/daily-run', {});
+  const got = (await admin.call('admin/items', undefined, { res: 'invoices' })).json.items.find((x) => x.id === inv3.id);
+  assert.equal(got.amount, 200);
+  // mail log keeps the text and can be opened
+  const log = (await admin.call('admin/mail-log')).json.log;
+  const one = log.find((m) => /Late fee added/.test(m.subject));
+  assert.ok(one && one.id && !('body' in one));
+  const full = (await admin.call('admin/mail-view', undefined, { id: one.id })).json.mail;
+  assert.match(full.body, /late fee of 50/);
+  // orders: archive hides it from the client, delete removes it with its unpaid invoice
+  const plan = (await admin.call('admin/items', undefined, { res: 'plans' })).json.items.find((p) => p.category === 'hosting');
+  const order = (await c2.call('orders/create', { items: [{ kind: 'plan', id: plan.id, qty: 1 }], domainChoice: { mode: 'external', name: 'late-test.com', route: { mode: 'none', value: '' } } })).json.order;
+  assert.ok(order, 'order created');
+  assert.equal((await admin.call('admin/order-remove', { id: order.id, action: 'archive' })).status, 200);
+  assert.ok(!(await c2.call('me/data')).json.orders.some((o) => o.id === order.id), 'hidden from client');
+  assert.equal((await admin.call('admin/order-remove', { id: order.id, action: 'delete' })).status, 200);
+  assert.ok(!(await admin.call('admin/items', undefined, { res: 'orders' })).json.items.some((o) => o.id === order.id));
+});

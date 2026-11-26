@@ -10,7 +10,7 @@ import { ClientLine, Notice, useAll, type Item } from './kit';
 import { errText } from './errors';
 import { usePaged } from './pager';
 
-const FILTERS: [string, string, string][] = [['all', 'الكل', 'All'], ['pending', 'في انتظار الدفع', 'Awaiting payment'], ['paid', 'مدفوع', 'Paid'], ['active', 'مفعّل', 'Active'], ['cancelled', 'ملغي', 'Cancelled']];
+const FILTERS: [string, string, string][] = [['all', 'الكل', 'All'], ['pending', 'في انتظار الدفع', 'Awaiting payment'], ['paid', 'مدفوع', 'Paid'], ['active', 'مفعّل', 'Active'], ['cancelled', 'ملغي', 'Cancelled'], ['archived', 'الأرشيف', 'Archived']];
 const NEXT: Record<string, [Order['status'], string, string][]> = {
   pending: [['paid', 'تأكيد الدفع', 'Confirm payment'], ['active', 'تأكيد وتفعيل', 'Confirm & activate'], ['cancelled', 'إلغاء الطلب', 'Cancel order']],
   paid: [['active', 'تفعيل الخدمة', 'Activate service'], ['cancelled', 'إلغاء الطلب', 'Cancel order']],
@@ -28,12 +28,17 @@ export function AdminOrders() {
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
   const [note, setNote] = useState<string | null>(null);
-  const orders = ((all?.items.orders ?? []) as unknown as Order[]).slice().sort((a, b) => b.created.localeCompare(a.created)).filter((o) => filter === 'all' || o.status === filter);
+  const orders = ((all?.items.orders ?? []) as unknown as Order[]).slice().sort((a, b) => b.created.localeCompare(a.created)).filter((o) => { const arch = !!(o as Order & { archived?: boolean }).archived; return filter === 'archived' ? arch : !arch && (filter === 'all' || o.status === filter); });
   const { rows, pager } = usePaged(orders, filter);
   const o = open ? ((all?.items.orders ?? []) as unknown as Order[]).find((x) => x.id === open) : undefined;
   const setStatus = async (id: string, status: string) => {
     setErr(''); setOk('');
     try { await post('admin/order-status', { id, status }); setOk(status === 'active' ? t('اتفعّل الطلب واتضافت الخدمات في حساب العميل.', 'Order activated; the services were added to the client\'s account.') : t('اتحدّث الطلب.', 'Order updated.')); load(); } catch (e) { setErr(errText(e, t)); }
+  };
+  const remove = async (id: string, action: 'archive' | 'unarchive' | 'delete') => {
+    setErr(''); setOk('');
+    if (action === 'delete' && !window.confirm(t('تحذف الطلب نهائيًا مع فاتورته غير المدفوعة؟ مينفعش تتراجع.', 'Delete this order permanently, with its unpaid invoice? This cannot be undone.'))) return;
+    try { await post('admin/order-remove', { id, action }); setOpen(null); setOk(action === 'delete' ? t('اتحذف الطلب.', 'Order deleted.') : action === 'archive' ? t('اتنقل للأرشيف.', 'Moved to the archive.') : t('اتسترجع من الأرشيف.', 'Restored from the archive.')); load(); } catch (e) { setErr(errText(e, t)); }
   };
   const saveNote = async () => { if (!o || note === null) return; try { await post('admin/item-save', { item: { ...(o as unknown as Item), adminNote: note } }, { res: 'orders' }); setNote(null); load(); } catch (e) { setErr(errText(e, t)); } };
   const user = all?.users.find((u) => u.id === o?.uid);
@@ -71,6 +76,10 @@ export function AdminOrders() {
           {o.note && <p className="muted">{t('ملاحظة العميل:', 'Client note:')} {o.note}</p>}
           <div className="field"><label htmlFor="on">{t('ملاحظة داخلية', 'Internal note')}</label><textarea id="on" className="textarea" maxLength={1000} value={note ?? o.adminNote ?? ''} onChange={(e) => setNote(e.target.value)} />{note !== null && <button className="btn btn-ghost btn-sm" onClick={saveNote}>{t('حفظ الملاحظة', 'Save note')}</button>}</div>
           <div className="row-actions">{(NEXT[o.status] ?? []).map(([s, ar, en]) => <button key={s} className={`btn btn-sm ${s === 'cancelled' ? 'btn-ghost' : 'btn-accent'}`} onClick={() => { if (s !== 'cancelled' || window.confirm(t('تلغي الطلب؟ الفاتورة هتتلغي.', 'Cancel the order? Its invoice will be voided.'))) void setStatus(o.id, s); }}>{t(ar, en)}</button>)}</div>
+          <div className="row-actions">
+            {(o as Order & { archived?: boolean }).archived ? <button className="btn btn-ghost btn-sm" onClick={() => void remove(o.id, 'unarchive')}>{t('استرجاع من الأرشيف', 'Restore from archive')}</button> : <button className="btn btn-ghost btn-sm" onClick={() => void remove(o.id, 'archive')}>{t('أرشفة', 'Archive')}</button>}
+            {(o.status === 'pending' || o.status === 'cancelled') && <button className="btn btn-ghost btn-sm" style={{ color: '#c0321b' }} onClick={() => void remove(o.id, 'delete')}>{t('حذف نهائي', 'Delete')}</button>}
+          </div>
           {o.status !== 'active' && <p className="muted">{t('"تفعيل" بيضيف الاستضافة والدومين والموقع في حساب العميل تلقائيًا (الدومين بيتسجّل عندك يدويًا عند المورد).', '"Activate" adds the hosting, domain and website to the client\'s account automatically (you still register the domain at the provider by hand).')}</p>}
         </Modal>
       )}

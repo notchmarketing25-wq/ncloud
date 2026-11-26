@@ -118,6 +118,10 @@ const map: Record<string, [string, string]> = {
   'wrong two-factor code': ['كود التحقق غلط.', 'Wrong two-factor code.'],
   'you cannot suspend your own account': ['ماينفعش توقف حسابك.', 'You cannot suspend your own account.'],
   'you must accept the terms and conditions': ['لازم توافق على الشروط والأحكام.', 'You must accept the terms and conditions.'],
+  'order not found': ['الطلب مش موجود.', 'Order not found.'],
+  'only an unpaid or cancelled order can be deleted: archive it instead': ['الحذف متاح للطلب غير المدفوع أو الملغي بس. أرشفه بدل الحذف.', 'Only an unpaid or cancelled order can be deleted: archive it instead.'],
+  'its invoice has payments: archive the order instead': ['فاتورة الطلب عليها دفعات. أرشف الطلب بدل حذفه.', 'Its invoice has payments: archive the order instead.'],
+  'email not found': ['الإيميل مش موجود.', 'Email not found.'],
   'too many records': ['عدد السجلات وصل للحد الأقصى.', 'Record limit reached.'],
 };
 

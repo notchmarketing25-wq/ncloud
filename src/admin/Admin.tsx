@@ -1,3 +1,4 @@
+import { QuickSearch } from './QuickSearch';
 import { SecurityCard } from '../portal/Security';
 import { useEffect, useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -43,7 +44,7 @@ export function AdminLayout() {
       { to: '/admin/purchases', label: t('فواتير الشراء', 'Purchases') }, { to: '/admin/plans', label: t('الباقات والأسعار', 'Plans') }, { to: '/admin/pricing', label: t('أسعار الدومينات', 'TLD pricing') }] },
     { title: t('النظام', 'System'), items: [
       { to: '/admin/apps', label: t('التطبيقات', 'Apps') }, { to: '/admin/settings', label: t('الإعدادات', 'Settings') }, { to: '/admin/updates', label: t('التحديثات', 'Updates') },
-      { to: '/admin/backups', label: t('النسخ الاحتياطي', 'Backups') }, { to: '/admin/activity', label: t('سجل النشاط', 'Activity') }, { to: '/admin/account', label: t('حسابي', 'My account') }] },
+      { to: '/admin/backups', label: t('النسخ الاحتياطي', 'Backups') }, { to: '/admin/activity', label: t('سجل النشاط', 'Activity') }, { to: '/admin/emails', label: t('الإيميلات المرسلة', 'Sent emails') }, { to: '/admin/account', label: t('حسابي', 'My account') }] },
   ];
   const signOut = async () => { await logout(); nav('/portal/login'); };
   return (
@@ -61,7 +62,7 @@ export function AdminLayout() {
       <div className="portal-main">
         <div className="portal-top">
           <button className="burger" onClick={() => setOpen(!open)} aria-label={t('القائمة', 'Menu')}><span /><span /><span /></button>
-          <span className="tag dark">{t('أدمن', 'Admin')}</span><span className="tag">{user.name}</span>
+          <QuickSearch /><span className="tag dark">{t('أدمن', 'Admin')}</span><span className="tag">{user.name}</span>
         </div>
         <div className="portal-body"><Outlet /></div>
       </div>

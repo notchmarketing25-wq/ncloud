@@ -573,3 +573,12 @@
 }
 .co-line > b:nth-last-of-type(1), .co-line b { font-size: 1rem; }
 .co-line .money b { font-size: 1.05rem; }
+.mail-sheet h3 { margin: 0 0 10px; }
+.mail-body { white-space: pre-wrap; word-break: break-word; font: inherit; line-height: 1.7; background: var(--nt-paper, #fafafa); border: 1px solid var(--nt-fog); border-radius: 14px; padding: 16px; margin: 12px 0 0; max-height: 50vh; overflow: auto; }
+.qs { position: relative; flex: 1; max-width: 420px; margin-inline-end: auto; }
+.qs-in { height: 40px; width: 100%; }
+.qs-list { position: absolute; inset-inline: 0; top: 46px; z-index: 40; list-style: none; margin: 0; padding: 6px; background: #fff; border: 1px solid var(--nt-fog); border-radius: 14px; box-shadow: 0 14px 40px rgba(0, 0, 0, .14); max-height: 60vh; overflow: auto; }
+.qs-list li { padding: 2px; }
+.qs-list li.muted { padding: 10px 12px; }
+.qs-list button { display: flex; gap: 8px; align-items: center; width: 100%; text-align: start; padding: 9px 12px; border: 0; background: transparent; border-radius: 10px; font: inherit; cursor: pointer; }
+.qs-list button:hover { background: rgba(0, 0, 0, .05); }

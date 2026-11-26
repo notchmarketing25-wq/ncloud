@@ -7,9 +7,11 @@ import { assetUrl, useSite } from '../site/settings';
 import { Page } from '../ui';
 import type { Coupon } from '../lib/types';
 import { errText } from './errors';
+import { LATE_DEFAULT, LateFeeEditor, type LateFee } from './LateFee';
+import { buildTerms } from './termsTemplate';
 
 const PAY_TYPES: [string, string, string][] = [['instapay', 'إنستا باي (InstaPay)', 'InstaPay'], ['fawateerk', 'فواتيرك', 'Fawateerk'], ['stripe', 'دفع أونلاين بالبطاقة (Stripe)', 'Online card (Stripe)'], ['paymob', 'دفع أونلاين (Paymob)', 'Online (Paymob)'], ['bank', 'تحويل بنكي', 'Bank transfer'], ['wallet', 'محفظة / إنستا باي', 'Wallet / InstaPay'], ['card', 'بطاقة / رابط دفع', 'Card / payment link'], ['cash', 'كاش', 'Cash'], ['other', 'أخرى', 'Other']];
-type Full = Settings & { version?: string };
+type Full = Settings & { version?: string; lateFee?: LateFee };
 const GOVS = ['Cairo', 'Giza', 'Alexandria', 'Qalyubia', 'Sharqia', 'Dakahlia', 'Gharbia', 'Monufia', 'Beheira', 'Kafr El-Sheikh', 'Damietta', 'Port Said', 'Ismailia', 'Suez', 'North Sinai', 'South Sinai', 'Fayoum', 'Beni Suef', 'Minya', 'Asyut', 'Sohag', 'Qena', 'Luxor', 'Aswan', 'Red Sea', 'New Valley', 'Matrouh'];
 
 /** Admin → Settings: grouped menu with search on the left, one page of cards per area on the right. */
@@ -170,6 +172,7 @@ export function AdminSettings() {
           {section === 'terms' && (
             <>
               {card(t('الشروط والأحكام', 'Terms & conditions'), t('بتظهر في صفحة /terms وعند التسجيل وفي ملف العميل. لو عدّلت النص، النسخة بتزيد والعملاء بيتطلب منهم الموافقة من جديد.', 'Shown on the /terms page, at sign-up and in the client profile. When you change the text the version goes up and clients are asked to accept again.'), <>
+                <div className="row-actions" style={{ gridColumn: '1 / -1' }}><button type="button" className="btn btn-accent btn-sm" onClick={() => { if ((s.terms?.ar || s.terms?.en) && !window.confirm(t('هيتم استبدال النص الحالي بنص جاهز. كمّل؟', 'This replaces the current text with a ready-made one. Continue?'))) return; const g = buildTerms({ name: biz.legalName || s.site || '', country: biz.country || '', email: s.contactEmail || '', lateFee: s.lateFee ?? LATE_DEFAULT, cur: s.currency || 'EGP', suspendDays: s.suspendAfterDays ?? 0 }); set({ terms: { ar: g.ar, en: g.en, version: s.terms?.version ?? '1', required: !!s.terms?.required } }); }}>{t('اكتب الشروط تلقائيًا', 'Generate terms automatically')}</button><span className="muted">{t('نص جاهز بيتبني من بيانات شركتك وإعدادات الغرامات والإيقاف. راجعه وعدّله قبل الحفظ.', 'A ready-made text built from your company, late-fee and suspension settings. Review and edit it before saving.')}</span></div>
                 <label className="check" style={{ gridColumn: '1 / -1' }}><input type="checkbox" checked={!!s.terms?.required} onChange={(e) => set({ terms: { ar: s.terms?.ar ?? '', en: s.terms?.en ?? '', version: s.terms?.version ?? '1', required: e.target.checked } })} /> {t('الموافقة إجبارية (عند التسجيل وقبل أي طلب)', 'Acceptance is required (at sign-up and before any order)')}</label>
                 {field('tm-ar', t('النص بالعربي', 'Text (Arabic)'), <textarea id="tm-ar" className="textarea" rows={10} maxLength={30000} value={s.terms?.ar ?? ''} onChange={(e) => set({ terms: { ar: e.target.value, en: s.terms?.en ?? '', version: s.terms?.version ?? '1', required: !!s.terms?.required } })} />)}
                 {field('tm-en', t('النص بالإنجليزي', 'Text (English)'), <textarea id="tm-en" className="textarea latin" dir="ltr" rows={10} maxLength={30000} value={s.terms?.en ?? ''} onChange={(e) => set({ terms: { ar: s.terms?.ar ?? '', en: e.target.value, version: s.terms?.version ?? '1', required: !!s.terms?.required } })} />, t(`النسخة الحالية: ${s.terms?.version ?? '1'}`, `Current version: ${s.terms?.version ?? '1'}`))}
@@ -248,6 +251,7 @@ export function AdminSettings() {
 
           {section === 'renewals' && (
             <>
+              {card(t('غرامة التأخير', 'Late fees'), t('بتتضاف تلقائيًا كل يوم على أي فاتورة متأخرة بعد المهلة، وبيوصل العميل إيميل. تقدر تغيّرها أو تقفلها لعميل معيّن من ملفه.', 'Added automatically every day to any invoice that is overdue past the grace period, and the client is emailed. You can change or turn it off for one client from their profile.'), <LateFeeEditor v={s.lateFee ?? LATE_DEFAULT} onChange={(lateFee) => set({ lateFee })} cur={s.currency || 'EGP'} />)}
               {card(t('التجديد التلقائي', 'Automatic renewals'), t('كل يوم السيرفر بيفحص الدومينات والاستضافات: بيبعت تذكير للعميل قبل الانتهاء بـ 30/14/7/1 يوم، وبينشئ فاتورة تجديد (طلب) قبل الانتهاء بـ 14 يوم لو للخدمة سعر تجديد.', 'Every day the server checks domains and hosting: it emails the client 30/14/7/1 days before expiry and creates a renewal invoice (order) 14 days before, when the service has a renewal price.'), <>
                 <label className="check" style={{ gridColumn: '1 / -1' }}><input type="checkbox" checked={s.autoRenewInvoices !== false} onChange={(e) => set({ autoRenewInvoices: e.target.checked })} /> {t('أنشئ فواتير التجديد تلقائيًا', 'Create renewal invoices automatically')}</label>
                 {field('sd', t('أوقف الخدمة تلقائيًا بعد (أيام من استحقاق فاتورة التجديد)', 'Auto-suspend a service after (days past the renewal invoice due date)'), <input id="sd" className="input latin" type="number" min={0} max={365} value={s.suspendAfterDays ?? 0} onChange={(e) => set({ suspendAfterDays: Number(e.target.value) })} />, t('0 = مقفول. الخدمة اللي ليها "ما توقفش لحد" بتتخطّى.', '0 = off. Services with "Do not suspend until" are skipped.'), false)}

@@ -11,13 +11,14 @@ import { DomainName } from '../site/svc';
 import { day, InvoiceTag, Modal, Page, StatusTag, Table } from '../ui';
 import { errText } from './errors';
 import { InvoiceEditor, LedgerTable } from './Invoices';
+import { LATE_DEFAULT, LateFeeEditor, type LateFee } from './LateFee';
+import { MailModal, type MailRow } from './MailLog';
 import { Field, Notice, SideCard, Tabs, useAll, type AllData, type Item } from './kit';
 
-type U = AllData['users'][number] & { no?: number; group?: string; notes?: string; contacts?: Contact[]; taxExempt?: boolean; noReminders?: boolean; addr?: Record<string, string> };
+type U = AllData['users'][number] & { no?: number; group?: string; notes?: string; contacts?: Contact[]; taxExempt?: boolean; noReminders?: boolean; lateFee?: LateFee; addr?: Record<string, string> };
 type Contact = { id?: string; name: string; email: string; phone: string; role: string };
 type AInv = Invoice & { uid: string };
 type Log = { at: string; by: string; action: string; detail: string };
-type MailRow = { at: string; to: string; subject: string; ok: boolean; err: string };
 const num = (v: unknown) => Number(v ?? 0);
 const m2 = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const TABS = ['summary', 'profile', 'contacts', 'services', 'domains', 'billable', 'invoices', 'quotes', 'transactions', 'tickets', 'emails', 'notes', 'log'] as const;
@@ -208,6 +209,8 @@ export function AdminClient() {
   const setTab = (x: Tab) => setQs({ tab: x }, { replace: true });
   const [methods, setMethods] = useState<string[]>([]);
   const [mails, setMails] = useState<MailRow[]>([]);
+  const [mailOpen, setMailOpen] = useState<string | null>(null);
+  const [lf, setLf] = useState<LateFee | null>(null);
   const [log, setLog] = useState<Log[]>([]);
   const [invEdit, setInvEdit] = useState<{ addFunds?: boolean } | null>(null);
   const [quoteEdit, setQuoteEdit] = useState<Quote | 'new' | null>(null);
@@ -260,6 +263,7 @@ export function AdminClient() {
       <div className="client-flags">
         <span>{t('معفى من الضريبة', 'Exempt from tax')}: <button className="link" onClick={() => void setUser({ taxExempt: !u.taxExempt }, t('اتحدّث.', 'Updated.'))}>{flag(!!u.taxExempt)}</button></span>
         <span>{t('إرسال تذكيرات التجديد', 'Send renewal reminders')}: <button className="link" onClick={() => void setUser({ noReminders: !u.noReminders }, t('اتحدّث.', 'Updated.'))}>{flag(!u.noReminders)}</button></span>
+        <span>{t('غرامة التأخير', 'Late fees')}: <button className="link" onClick={() => setLf({ ...LATE_DEFAULT, ...(u.lateFee ?? {}), mode: u.lateFee?.mode ?? 'default' })}>{u.lateFee?.mode === 'off' ? t('مقفولة', 'Off') : u.lateFee?.mode === 'custom' ? t('خاصة', 'Custom') : t('الافتراضي', 'Default')}</button></span>
         <span>{t('الحساب', 'Account')}: {u.disabled ? <b style={{ color: '#c0321b' }}>{t('موقوف', 'Suspended')}</b> : <b style={{ color: '#4a7c0a' }}>{t('نشط', 'Active')}</b>}</span>
       </div>
       <Tabs value={tab} onChange={setTab} tabs={[
@@ -304,7 +308,7 @@ export function AdminClient() {
               <div className="cg-links"><Link className="link" to="/admin/orders">{t('الطلبات', 'View orders')} ({orders.length})</Link></div>
             </SideCard>
             <SideCard title={t('آخر الإيميلات', 'Recent emails')}>
-              {mails.length === 0 ? <p className="muted">{t('مفيش إيميلات اتبعتت.', 'No emails sent.')}</p> : mails.slice(0, 5).map((m, i) => <p key={i}><span className="latin muted">{m.at.slice(0, 10)}</span> · {m.subject} {!m.ok && <span className="tag bad">{t('فشل', 'Failed')}</span>}</p>)}
+              {mails.length === 0 ? <p className="muted">{t('مفيش إيميلات اتبعتت.', 'No emails sent.')}</p> : mails.slice(0, 5).map((m, i) => <p key={i}><span className="latin muted">{m.at.slice(0, 10)}</span> · {m.id ? <button className="link" onClick={() => setMailOpen(m.id!)}>{m.subject}</button> : m.subject} {!m.ok && <span className="tag bad">{t('فشل', 'Failed')}</span>}</p>)}
             </SideCard>
           </div>
           <div className="cg-col">
@@ -447,7 +451,7 @@ export function AdminClient() {
 
       {tab === 'tickets' && <Table head={[t('الموضوع', 'Subject'), t('الحالة', 'Status'), t('آخر تحديث', 'Updated')]} empty={tickets.length === 0 ? t('مفيش تذاكر.', 'No tickets.') : undefined}>{tickets.map((x) => <tr key={x.id}><td><Link className="link" to="/admin/tickets">{x.subject}</Link></td><td><span className="tag">{x.status}</span></td><td><Ltr>{day(x.updated)}</Ltr></td></tr>)}</Table>}
 
-      {tab === 'emails' && <Table head={[t('التاريخ', 'Date'), t('الموضوع', 'Subject'), t('الحالة', 'Status')]} empty={mails.length === 0 ? t('مفيش إيميلات اتبعتت للعميل.', 'No emails were sent to this client.') : undefined}>{mails.map((m, i) => <tr key={i}><td><Ltr>{m.at.slice(0, 16).replace('T', ' ')}</Ltr></td><td>{m.subject}</td><td>{m.ok ? <span className="tag ok">{t('اتبعت', 'Sent')}</span> : <span className="tag bad" title={m.err}>{t('فشل', 'Failed')}</span>}</td></tr>)}</Table>}
+      {tab === 'emails' && <Table head={[t('التاريخ', 'Date'), t('الموضوع', 'Subject'), t('الحالة', 'Status')]} empty={mails.length === 0 ? t('مفيش إيميلات اتبعتت للعميل.', 'No emails were sent to this client.') : undefined}>{mails.map((m, i) => <tr key={i}><td><Ltr>{m.at.slice(0, 16).replace('T', ' ')}</Ltr></td><td>{m.id ? <button className="link" onClick={() => setMailOpen(m.id!)}>{m.subject}</button> : m.subject}</td><td>{m.ok ? <span className="tag ok">{t('اتبعت', 'Sent')}</span> : <span className="tag bad" title={m.err}>{t('فشل', 'Failed')}</span>}</td></tr>)}</Table>}
 
       {tab === 'notes' && (
         <div className="card form">
@@ -461,6 +465,13 @@ export function AdminClient() {
       {invEdit && <InvoiceEditor users={all.users.filter((x) => x.id === u.id)} presetUid={u.id} cfg={cfg} presetAddFunds={!!invEdit.addFunds} onClose={() => setInvEdit(null)} onSaved={(i) => { setInvEdit(null); setOk(t('اتحفظت الفاتورة.', 'Invoice saved.')); load(); nav(`/admin/invoices/${i.id}`); }} />}
       {quoteView && u && <QuoteView q={quoteView} u={u} onClose={() => setQuoteView(null)} />}
       {quoteEdit && <QuoteEditor q={quoteEdit === 'new' ? undefined : quoteEdit} uid={u.id} onClose={() => setQuoteEdit(null)} onSaved={() => { setQuoteEdit(null); setOk(t('اتحفظ العرض.', 'Quote saved.')); load(); }} />}
+      {mailOpen && <MailModal id={mailOpen} onClose={() => setMailOpen(null)} />}
+      {lf && (
+        <Modal title={t('غرامة التأخير لهذا العميل', 'Late fees for this client')} onClose={() => setLf(null)}>
+          <LateFeeEditor client v={lf} onChange={setLf} cur={cur} />
+          <div className="row-actions"><button className="btn btn-accent" onClick={() => { void setUser({ lateFee: lf }, t('اتحفظت.', 'Saved.')); setLf(null); }}>{t('حفظ', 'Save')}</button></div>
+        </Modal>
+      )}
     </Page>
   );
 }

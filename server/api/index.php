@@ -36,7 +36,7 @@ $SCHEMA = array(
     // Public price list shown on the website (edited in Admin → Plans). Not owned by a client.
     'plans' => array('category' => array('enum', array('hosting', 'email', 'vps', 'site', 'bundle')), 'nameAr' => array('str', 80, 'req'), 'nameEn' => array('str', 80), 'price' => array('num', 'req'), 'per' => array('enum', array('month', 'year', 'once')), 'featured' => array('bool'), 'active' => array('bool'), 'sort' => array('num'), 'specs' => array('str', 700), 'features' => array('str', 900), 'seats' => array('num')),
     // Orders placed from the cart. Lines, number and totals are set by the server; admin edits status / payment fields only.
-    'orders' => array('status' => array('enum', array('pending', 'paid', 'active', 'cancelled')), 'method' => array('str', 40), 'payRef' => array('str', 160), 'adminNote' => array('str', 1000)),
+    'orders' => array('archived' => array('bool'), 'status' => array('enum', array('pending', 'paid', 'active', 'cancelled')), 'method' => array('str', 40), 'payRef' => array('str', 160), 'adminNote' => array('str', 1000)),
     // One-off charges waiting to be put on an invoice, and quotes a client can accept (items and totals are set by the server).
     'billable' => array('desc' => array('str', 200, 'req'), 'amount' => array('num', 'req'), 'taxed' => array('bool'), 'dueDate' => array('date'), 'status' => array('enum', array('pending', 'invoiced'))),
     'quotes' => array('subject' => array('str', 160, 'req'), 'status' => array('enum', array('draft', 'delivered', 'accepted', 'declined', 'expired')), 'validUntil' => array('date'), 'notes' => array('str', 1000)),
@@ -201,7 +201,7 @@ function db_update($fn) {
 
 /* ───────── helpers ───────── */
 function next_user_no($db) { $m = 0; foreach ($db['users'] as $x) { if (isset($x['no']) && (int) $x['no'] > $m) { $m = (int) $x['no']; } } return max($m, count($db['users'])) + 1; }
-function public_user($u) { return array('twoFactor' => !empty($u['totp']['on']), 'id' => $u['id'], 'name' => $u['name'], 'email' => $u['email'], 'role' => $u['role'], 'created' => isset($u['created']) ? $u['created'] : null, 'phone' => isset($u['phone']) ? $u['phone'] : '', 'company' => isset($u['company']) ? $u['company'] : '', 'source' => isset($u['source']) ? $u['source'] : '', 'disabled' => !empty($u['disabled']), 'credit' => (float) (isset($u['credit']) ? $u['credit'] : 0), 'no' => isset($u['no']) ? (int) $u['no'] : 0, 'group' => isset($u['group']) ? $u['group'] : '', 'notes' => isset($u['notes']) ? $u['notes'] : '', 'contacts' => isset($u['contacts']) && is_array($u['contacts']) ? $u['contacts'] : array(), 'taxExempt' => !empty($u['taxExempt']), 'noReminders' => !empty($u['noReminders']), 'addr' => isset($u['addr']) && is_array($u['addr']) ? $u['addr'] : new stdClass(), 'kyc' => kyc_public($u), 'terms' => isset($u['terms']) && is_array($u['terms']) ? $u['terms'] : null); }
+function public_user($u) { return array('twoFactor' => !empty($u['totp']['on']), 'id' => $u['id'], 'name' => $u['name'], 'email' => $u['email'], 'role' => $u['role'], 'created' => isset($u['created']) ? $u['created'] : null, 'phone' => isset($u['phone']) ? $u['phone'] : '', 'company' => isset($u['company']) ? $u['company'] : '', 'source' => isset($u['source']) ? $u['source'] : '', 'disabled' => !empty($u['disabled']), 'credit' => (float) (isset($u['credit']) ? $u['credit'] : 0), 'no' => isset($u['no']) ? (int) $u['no'] : 0, 'group' => isset($u['group']) ? $u['group'] : '', 'notes' => isset($u['notes']) ? $u['notes'] : '', 'contacts' => isset($u['contacts']) && is_array($u['contacts']) ? $u['contacts'] : array(), 'taxExempt' => !empty($u['taxExempt']), 'noReminders' => !empty($u['noReminders']), 'lateFee' => isset($u['lateFee']) && is_array($u['lateFee']) ? $u['lateFee'] : array('mode' => 'default'), 'addr' => isset($u['addr']) && is_array($u['addr']) ? $u['addr'] : new stdClass(), 'kyc' => kyc_public($u), 'terms' => isset($u['terms']) && is_array($u['terms']) ? $u['terms'] : null); }
 function new_id() { return function_exists('random_bytes') ? bin2hex(random_bytes(8)) : md5(uniqid('', true)); }
 function find_by($list, $key, $val) { foreach ($list as $i => $u) { if (isset($u[$key]) && $u[$key] === $val) { return $i; } } return -1; }
 function find_user($db, $key, $val) { return find_by($db['users'], $key, $val); }
@@ -403,12 +403,14 @@ function smtp_send($c, $to, $subject, $text, $replyTo) {
 /** Sends a plain-text email. Returns true, or an error string. Never throws. */
 function nc_mail($db, $to, $subject, $text, $replyTo = '') {
     $r = nc_mail_send($db, $to, $subject, $text, $replyTo);
-    mail_log($to, $subject, $r);
+    $c = meta_get($db, 'smtp', array());
+    mail_log($to, $subject, $r, $text, $replyTo, !empty($c['from']) ? $c['from'] : (string) meta_get($db, 'contactEmail', ''));
     return $r;
 }
-function mail_log($to, $subject, $r) {
+/** Every message the system sends is kept (as sent: sender, recipient, subject, body) so the admin can open it later. */
+function mail_log($to, $subject, $r, $text = '', $replyTo = '', $from = '') {
     static $busy = false; if ($busy) { return; } $busy = true;
-    try { db_update(function (&$db) use ($to, $subject, $r) { $l = meta_get($db, 'mailLog', array()); array_unshift($l, array('at' => gmdate('c'), 'to' => clean_email($to), 'subject' => nc_substr($subject, 160), 'ok' => $r === true, 'err' => $r === true ? '' : nc_substr((string) $r, 160))); $db['meta']['mailLog'] = array_slice($l, 0, 400); }); } catch (Exception $e) { /* logging must never break sending */ }
+    try { db_update(function (&$db) use ($to, $subject, $r, $text, $replyTo, $from) { $l = meta_get($db, 'mailLog', array()); array_unshift($l, array('id' => new_id(), 'at' => gmdate('c'), 'to' => clean_email($to), 'from' => (string) $from, 'replyTo' => (string) $replyTo, 'subject' => nc_substr($subject, 160), 'body' => nc_substr((string) $text, 12000), 'ok' => $r === true, 'err' => $r === true ? '' : nc_substr((string) $r, 160))); $db['meta']['mailLog'] = array_slice($l, 0, 300); }); } catch (Exception $e) { /* logging must never break sending */ }
     $busy = false;
 }
 function nc_mail_send($db, $to, $subject, $text, $replyTo = '') {
@@ -460,6 +462,45 @@ function inv_paid($inv) {
     if (!$pays) { return $inv['status'] === 'paid' ? round((float) $inv['amount'], 2) : 0; }
     foreach ($pays as $e) { $p += $e['type'] === 'refund' ? -(float) $e['amount'] : (float) $e['amount']; }
     return round($p, 2);
+}
+/** Late-fee rule for a client: the client's own setting, else the company default (on by default). Returns null when no fee applies. */
+function late_fee_global($db) {
+    $g = meta_get($db, 'lateFee', array()); if (!is_array($g)) { $g = array(); }
+    return array('enabled' => isset($g['enabled']) ? !empty($g['enabled']) : true, 'type' => isset($g['type']) && $g['type'] === 'fixed' ? 'fixed' : 'percent', 'value' => isset($g['value']) ? (float) $g['value'] : 5.0, 'graceDays' => isset($g['graceDays']) ? (int) $g['graceDays'] : 7, 'repeatDays' => isset($g['repeatDays']) ? (int) $g['repeatDays'] : 0, 'cap' => isset($g['cap']) ? (float) $g['cap'] : 0.0);
+}
+function late_fee_cfg($db, $u) {
+    $cfg = late_fee_global($db);
+    $o = isset($u['lateFee']) && is_array($u['lateFee']) ? $u['lateFee'] : array();
+    $mode = isset($o['mode']) ? $o['mode'] : 'default';
+    if ($mode === 'off') { return null; }
+    if ($mode === 'custom') { foreach (array('type', 'value', 'graceDays', 'repeatDays', 'cap') as $k) { if (isset($o[$k])) { $cfg[$k] = $k === 'type' ? ($o[$k] === 'fixed' ? 'fixed' : 'percent') : (in_array($k, array('graceDays', 'repeatDays'), true) ? (int) $o[$k] : (float) $o[$k]); } } $cfg['enabled'] = true; }
+    return $cfg['enabled'] && $cfg['value'] > 0 ? $cfg : null;
+}
+function late_fee_clean($b) {
+    $mode = isset($b['mode']) && in_array($b['mode'], array('default', 'off', 'custom'), true) ? $b['mode'] : 'default';
+    return array('mode' => $mode, 'type' => isset($b['type']) && $b['type'] === 'fixed' ? 'fixed' : 'percent', 'value' => max(0, min(1000000, round((float) (isset($b['value']) ? $b['value'] : 0), 2))), 'graceDays' => max(0, min(365, (int) (isset($b['graceDays']) ? $b['graceDays'] : 0))), 'repeatDays' => max(0, min(365, (int) (isset($b['repeatDays']) ? $b['repeatDays'] : 0))), 'cap' => max(0, round((float) (isset($b['cap']) ? $b['cap'] : 0), 2)));
+}
+/** Adds the late fee that is due today to an overdue invoice (once, or every N days when "repeat" is set). Returns the fee amount, or 0. */
+function inv_apply_late_fee(&$db, $k, $today) {
+    $inv = $db['items']['invoices'][$k];
+    if ($inv['status'] !== 'due' || empty($inv['dueDate']) || inv_balance($inv) <= 0) { return 0; }
+    $ui = find_user($db, 'id', $inv['uid']); if ($ui < 0) { return 0; }
+    $cfg = late_fee_cfg($db, $db['users'][$ui]); if (!$cfg) { return 0; }
+    $over = (int) floor((strtotime($today . ' 00:00:00 UTC') - strtotime($inv['dueDate'] . ' 00:00:00 UTC')) / 86400);
+    if ($over < $cfg['graceDays'] || $over <= 0) { return 0; }
+    $items = inv_items($inv); $applied = 0; $feeSum = 0.0; $base = 0.0;
+    foreach ($items as $it) { if (!empty($it['late'])) { $applied++; $feeSum += (float) $it['amount']; } }
+    $allowed = $cfg['repeatDays'] > 0 ? 1 + (int) floor(($over - $cfg['graceDays']) / $cfg['repeatDays']) : 1;
+    if ($applied >= $allowed) { return 0; }
+    $base = max(0, inv_balance($inv) - $feeSum);
+    $fee = $cfg['type'] === 'fixed' ? $cfg['value'] : round($base * $cfg['value'] / 100, 2);
+    if ($cfg['cap'] > 0) { $fee = min($fee, max(0, $cfg['cap'] - $feeSum)); }
+    $fee = round($fee, 2); if ($fee <= 0) { return 0; }
+    $items[] = array('desc' => 'Late fee / غرامة تأخير', 'amount' => $fee, 'taxed' => false, 'fee' => true, 'late' => true);
+    $calc = inv_calc($db, $items, isset($inv['discount']) ? (float) $inv['discount'] : 0, !empty($db['users'][$ui]['taxExempt']));
+    $db['items']['invoices'][$k] = array_merge($inv, array('items' => $items, 'discount' => $calc['discount'], 'taxLines' => $calc['taxes'], 'inclusive' => $calc['inclusive'], 'amount' => $calc['total']));
+    log_act($db, null, 'late-fee', $inv['number'] . ' +' . $fee);
+    return $fee;
 }
 function inv_balance($inv) { return in_array($inv['status'], array('void', 'draft'), true) ? 0 : max(0, round((float) $inv['amount'] - inv_paid($inv), 2)); }
 function inv_next_number(&$db) {
@@ -692,6 +733,13 @@ function nc_daily($force = false) {
             $db['items']['invoices'][$k]['remindedAt'] = gmdate('c');
             list($sub, $txt) = inv_template($db, $inv, $db['users'][$ui], 'overdue');
             $mails[] = array($db['users'][$ui]['email'], $sub, $txt);
+        }
+        foreach (items_of($db, 'invoices') as $k => $inv) {
+            $fee = inv_apply_late_fee($db, $k, $today);
+            if ($fee > 0) {
+                $ui = find_user($db, 'id', $inv['uid']); $cur = meta_get($db, 'currency', '') ?: 'EGP'; $link = site_link($db, '/portal/invoices/' . $inv['id']);
+                $mails[] = array($db['users'][$ui]['email'], 'Late fee added — invoice ' . $inv['number'], 'Hello ' . $db['users'][$ui]['name'] . ",\n\nInvoice " . $inv['number'] . ' is overdue, so a late fee of ' . $fee . ' ' . $cur . " was added to it.\nPlease pay it as soon as possible, or contact us if you think this is a mistake." . ($link !== '' ? "\n\n" . $link : ''));
+            }
         }
         $sd = (int) meta_get($db, 'suspendAfterDays', 0);
         if ($sd > 0) {
@@ -1307,7 +1355,7 @@ switch ($r) {
         foreach (array_keys($SCHEMA) as $res) {
             if (res_unowned($res) || $res === 'billable') { continue; }
             // Our cost and supplier are never shown to clients.
-            $o[$res] = array_values(array_map(function ($it) { unset($it['cost'], $it['provider'], $it['ref'], $it['adminNote'], $it['secret']); return $it; }, array_filter(deco_list($res, mine($db, $res, $u['id'])), function ($it) { return !isset($it['status']) || $it['status'] !== 'archived'; })));
+            $o[$res] = array_values(array_map(function ($it) { unset($it['cost'], $it['provider'], $it['ref'], $it['adminNote'], $it['secret']); return $it; }, array_filter(deco_list($res, mine($db, $res, $u['id'])), function ($it) { return (!isset($it['status']) || $it['status'] !== 'archived') && empty($it['archived']); })));
         }
         // The automatic ticket that accompanies every order is for the company; the client sees it only once we have answered in it.
         $o['tickets'] = array_values(array_filter($db['tickets'], function ($t) use ($u) { if ($t['uid'] !== $u['id']) { return false; } if (ticket_is_order($t)) { foreach ($t['messages'] as $m) { if ($m['from'] === 'admin') { return true; } } return false; } return true; }));
@@ -1554,6 +1602,7 @@ switch ($r) {
         if (isset($b['notes'])) { $extras['notes'] = clean_text($b['notes'], 4000); }
         if (isset($b['taxExempt'])) { $extras['taxExempt'] = !empty($b['taxExempt']); }
         if (isset($b['noReminders'])) { $extras['noReminders'] = !empty($b['noReminders']); }
+        if (isset($b['lateFee']) && is_array($b['lateFee'])) { $extras['lateFee'] = late_fee_clean($b['lateFee']); }
         if (isset($b['kyc']) && is_array($b['kyc'])) { $extras['kyc_in'] = kyc_clean($b['kyc']); }
         if (!empty($b['termsAccepted'])) { $extras['terms_attest'] = true; }
         if (isset($b['addr']) && is_array($b['addr'])) { $ad = array(); foreach (array('address1', 'address2', 'city', 'state', 'zip', 'country', 'taxId') as $k) { $ad[$k] = clean_text(isset($b['addr'][$k]) ? $b['addr'][$k] : '', 160); } $extras['addr'] = $ad; }
@@ -1673,6 +1722,27 @@ switch ($r) {
         });
         if (isset($saved['err'])) { fail($saved['err'], 422); }
         out($saved);
+
+    case 'admin/order-remove':
+        // Archive (hide, reversible) or delete an order. Only an unpaid / cancelled order can be deleted, together with its unpaid invoice.
+        $me = need_admin(); require_post(); $b = body();
+        $id = isset($b['id']) ? (string) $b['id'] : ''; $act = isset($b['action']) ? (string) $b['action'] : '';
+        if (!in_array($act, array('archive', 'unarchive', 'delete'), true)) { fail('invalid action', 422); }
+        $res = db_update(function (&$db) use ($id, $act, $me) {
+            $i = find_by(items_of($db, 'orders'), 'id', $id);
+            if ($i < 0) { return array('err' => 'order not found'); }
+            $o = $db['items']['orders'][$i];
+            if ($act !== 'delete') { $db['items']['orders'][$i]['archived'] = $act === 'archive'; log_act($db, $me, 'order-' . $act, $o['number']); return array('ok' => true); }
+            if (!in_array($o['status'], array('pending', 'cancelled'), true)) { return array('err' => 'only an unpaid or cancelled order can be deleted: archive it instead'); }
+            foreach (items_of($db, 'invoices') as $inv) { if (isset($inv['orderId']) && $inv['orderId'] === $id && inv_paid($inv) != 0) { return array('err' => 'its invoice has payments: archive the order instead'); } }
+            $db['items']['invoices'] = array_values(array_filter(items_of($db, 'invoices'), function ($inv) use ($id) { return !(isset($inv['orderId']) && $inv['orderId'] === $id); }));
+            $db['items']['mailboxes'] = array_values(array_filter(items_of($db, 'mailboxes'), function ($m) use ($id) { return !(isset($m['orderId']) && $m['orderId'] === $id && $m['status'] === 'pending'); }));
+            array_splice($db['items']['orders'], $i, 1);
+            log_act($db, $me, 'order-delete', $o['number']);
+            return array('ok' => true);
+        });
+        if (isset($res['err'])) { fail($res['err'], 409); }
+        out($res);
 
     case 'admin/order-status':
         $me = need_admin();
@@ -1805,7 +1875,7 @@ switch ($r) {
                 'phone' => meta_get($db, 'phone', ''), 'whatsapp' => meta_get($db, 'whatsapp', ''), 'address' => meta_get($db, 'address', ''), 'allowRegistration' => (bool) meta_get($db, 'allowRegistration', true),
                 'brand' => meta_get($db, 'brand', new stdClass()), 'business' => meta_get($db, 'business', new stdClass()),
                 'payments' => meta_get($db, 'payments', array()), 'webmailUrl' => meta_get($db, 'webmailUrl', 'https://mail.hostinger.com'),
-                'imap' => imap_cfg($db), 'smtpOut' => (function ($c) { return array('host' => isset($c['host']) ? $c['host'] : '', 'port' => isset($c['port']) ? (int) $c['port'] : 465, 'secure' => isset($c['secure']) ? $c['secure'] : 'ssl'); })(meta_get($db, 'smtpOut', array())), 'terms' => terms_cfg($db), 'suspendAfterDays' => (int) meta_get($db, 'suspendAfterDays', 0), 'taxes' => inv_taxes($db), 'taxInclusive' => (bool) meta_get($db, 'taxInclusive', true), 'invoicePrefix' => meta_get($db, 'invoicePrefix', 'INV-'), 'defaultLang' => meta_get($db, 'defaultLang', 'ar'), 'siteUrl' => meta_get($db, 'siteUrl', ''), 'cleanUrls' => (bool) meta_get($db, 'cleanUrls', false), 'taxRate' => (float) meta_get($db, 'taxRate', 0), 'autoActivate' => (bool) meta_get($db, 'autoActivate', false), 'autoRenewInvoices' => (bool) meta_get($db, 'autoRenewInvoices', true),
+                'imap' => imap_cfg($db), 'smtpOut' => (function ($c) { return array('host' => isset($c['host']) ? $c['host'] : '', 'port' => isset($c['port']) ? (int) $c['port'] : 465, 'secure' => isset($c['secure']) ? $c['secure'] : 'ssl'); })(meta_get($db, 'smtpOut', array())), 'terms' => terms_cfg($db), 'suspendAfterDays' => (int) meta_get($db, 'suspendAfterDays', 0), 'taxes' => inv_taxes($db), 'taxInclusive' => (bool) meta_get($db, 'taxInclusive', true), 'invoicePrefix' => meta_get($db, 'invoicePrefix', 'INV-'), 'defaultLang' => meta_get($db, 'defaultLang', 'ar'), 'siteUrl' => meta_get($db, 'siteUrl', ''), 'cleanUrls' => (bool) meta_get($db, 'cleanUrls', false), 'lateFee' => late_fee_global($db), 'taxRate' => (float) meta_get($db, 'taxRate', 0), 'autoActivate' => (bool) meta_get($db, 'autoActivate', false), 'autoRenewInvoices' => (bool) meta_get($db, 'autoRenewInvoices', true),
                 'smtp' => smtp_public(meta_get($db, 'smtp', array())), 'gateways' => gw_public(meta_get($db, 'gateways', array())), 'coupons' => meta_get($db, 'coupons', array()),
                 'cronKey' => cron_key($db), 'lastDaily' => meta_get($db, 'lastDaily', ''), 'providerRegister' => (bool) meta_get($db, 'providerRegister', false), 'providerRenew' => (bool) meta_get($db, 'providerRenew', false)));
         }
@@ -1845,6 +1915,7 @@ switch ($r) {
         if (isset($b['imap']) && is_array($b['imap'])) { $extra['imap'] = array('host' => preg_replace('/[^A-Za-z0-9.\-]/', '', (string) (isset($b['imap']['host']) ? $b['imap']['host'] : '')), 'port' => max(1, min(65535, (int) (isset($b['imap']['port']) ? $b['imap']['port'] : 993))), 'secure' => isset($b['imap']['secure']) && $b['imap']['secure'] === 'none' ? 'none' : 'ssl'); }
         if (isset($b['suspendAfterDays'])) { $extra['suspendAfterDays'] = max(0, min(365, (int) $b['suspendAfterDays'])); }
         if (isset($b['taxInclusive'])) { $extra['taxInclusive'] = !empty($b['taxInclusive']); }
+        if (isset($b['lateFee']) && is_array($b['lateFee'])) { $lf = late_fee_clean($b['lateFee']); $lf['enabled'] = !empty($b['lateFee']['enabled']); unset($lf['mode']); $extra['lateFee'] = $lf; }
         if (isset($b['invoicePrefix'])) { $extra['invoicePrefix'] = preg_replace('/[^A-Za-z0-9 _\-]/', '', substr((string) $b['invoicePrefix'], 0, 12)); }
         if (isset($b['defaultLang'])) { $extra['defaultLang'] = $b['defaultLang'] === 'en' ? 'en' : 'ar'; }
         if (isset($b['siteUrl'])) {
@@ -2408,7 +2479,13 @@ switch ($r) {
         $db = db_read();
         $to = isset($_GET['to']) ? clean_email($_GET['to']) : '';
         $l = array_values(array_filter((array) meta_get($db, 'mailLog', array()), function ($e) use ($to) { return $to === '' || $e['to'] === $to; }));
-        out(array('log' => array_slice($l, 0, 200)));
+        out(array('log' => array_map(function ($e) { unset($e['body']); return $e; }, array_slice($l, 0, 200))));
+
+    case 'admin/mail-view':
+        need_admin();
+        $db = db_read(); $id = isset($_GET['id']) ? (string) $_GET['id'] : '';
+        foreach ((array) meta_get($db, 'mailLog', array()) as $e) { if (isset($e['id']) && $e['id'] === $id) { out(array('mail' => $e)); } }
+        fail('email not found', 404);
 
     case 'admin/client-export':
         $me = need_admin();

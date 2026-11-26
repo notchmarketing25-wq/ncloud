@@ -16,6 +16,7 @@ import { AdminDomainDetail, AdminHostingDetail, AdminWebsiteDetail, AdminWebsite
 import { AdminApps, AdminPricing, AdminPurchaseDetail, AdminPurchases } from './admin/Providers';
 import { AdminActivity, AdminDomains, AdminHosting, AdminLeads, AdminMailboxes, AdminServers, AdminTickets } from './admin/Manage';
 import { AdminSettings } from './admin/Settings';
+import { AdminEmails } from './admin/MailLog';
 import { SiteProvider } from './site/settings';
 import { CatalogProvider } from './site/catalog';
 import { CartProvider } from './site/cart';
@@ -93,6 +94,7 @@ createRoot(document.getElementById('root')!).render(
             <Route path="settings" element={<AdminSettings />} />
             <Route path="settings/:section" element={<AdminSettings />} />
             <Route path="activity" element={<AdminActivity />} />
+            <Route path="emails" element={<AdminEmails />} />
             <Route path="account" element={<AdminAccount />} />
           </Route>
           <Route path="mail" element={<MailApp />} />
