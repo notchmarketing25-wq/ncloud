@@ -3,16 +3,18 @@ import { Ltr, useI18n } from '../i18n';
 import { api } from '../lib/api';
 import { Modal, Page, Table } from '../ui';
 import { errText } from './errors';
+import { MailFrame } from './EmailDesign';
 import { usePaged } from './pager';
 
 export type MailRow = { id?: string; at: string; to: string; subject: string; ok: boolean; err: string };
-type Full = MailRow & { from?: string; replyTo?: string; body?: string };
+type Full = MailRow & { from?: string; replyTo?: string; body?: string; html?: string; htmlKept?: boolean };
 
 /** An email exactly as the system sent it: sender, recipient, date, subject and body. */
 export function MailModal({ id, onClose }: { id: string; onClose: () => void }) {
   const { t } = useI18n();
   const [m, setM] = useState<Full | null>(null);
   const [err, setErr] = useState('');
+  const [view, setView] = useState<'html' | 'text'>('html');
   useEffect(() => { api<{ mail: Full }>('admin/mail-view', undefined, { id }).then((r) => setM(r.mail)).catch((e) => setErr(errText(e, t))); }, [id, t]);
   return (
     <Modal title={t('الإيميل', 'Email')} onClose={onClose} wide>
@@ -28,7 +30,8 @@ export function MailModal({ id, onClose }: { id: string; onClose: () => void }) 
             <div><dt>{t('التاريخ', 'Date')}</dt><dd><Ltr>{m.at.slice(0, 19).replace('T', ' ')} UTC</Ltr></dd></div>
             <div><dt>{t('الحالة', 'Status')}</dt><dd>{m.ok ? <span className="tag ok">{t('اتبعت', 'Sent')}</span> : <span className="tag bad">{t('فشل', 'Failed')}: {m.err}</span>}</dd></div>
           </dl>
-          <pre className="mail-body" dir="auto">{m.body || t('(النص غير محفوظ للإيميل ده)', '(the text was not kept for this email)')}</pre>
+          {m.html && <div className="tabs mail-tabs"><button type="button" className={view === 'html' ? 'on' : ''} onClick={() => setView('html')}>{t('كما وصل للعميل', 'As the client sees it')}</button><button type="button" className={view === 'text' ? 'on' : ''} onClick={() => setView('text')}>{t('نص عادي', 'Plain text')}</button></div>}
+          {m.html && view === 'html' ? <><MailFrame html={m.html} height={520} />{m.htmlKept === false && <p className="muted">{t('الإيميل ده قديم: المعروض بيتبني من نصه بالتصميم الحالي.', 'This email is older: the view is rebuilt from its text with the current design.')}</p>}</> : <pre className="mail-body" dir="auto">{m.body || t('(النص غير محفوظ للإيميل ده)', '(the text was not kept for this email)')}</pre>}
         </div>
       )}
     </Modal>

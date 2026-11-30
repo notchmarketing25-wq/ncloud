@@ -316,3 +316,25 @@ test('late fee: added once after the grace period by default, off / custom per c
   assert.equal((await admin.call('admin/order-remove', { id: order.id, action: 'delete' })).status, 200);
   assert.ok(!(await admin.call('admin/items', undefined, { res: 'orders' })).json.items.some((o) => o.id === order.id));
 });
+
+test('system emails are sent as branded HTML + plain text; the preview and the log show them', async () => {
+  const b0 = S.mails.length;
+  await admin.call('admin/smtp-test', {});
+  await wait(300);
+  const raw = S.mails[S.mails.length - 1].raw;
+  assert.match(raw, /multipart\/alternative/);
+  assert.match(raw, /text\/html/);
+  const pv = (await admin.call('admin/mail-preview', { subject: 'مرحبا', text: 'أهلاً\n\nالفاتورة: https://example.com/x', design: { enabled: true, accent: '#ff0066', header: 'Acme', footer: 'Acme Ltd' } })).json.html;
+  assert.match(pv, /dir="rtl"/); assert.match(pv, /#ff0066/); assert.match(pv, /Acme Ltd/); assert.match(pv, /<a href="https:\/\/example\.com\/x"/);
+  // turning the design off falls back to plain text only
+  await admin.call('admin/settings', { emailDesign: { enabled: false } });
+  await admin.call('admin/smtp-test', {});
+  await wait(300);
+  assert.doesNotMatch(S.mails[S.mails.length - 1].raw, /multipart\/alternative/);
+  await admin.call('admin/settings', { emailDesign: { enabled: true } });
+  const log = (await admin.call('admin/mail-log')).json.log;
+  assert.ok(log.length > 0 && !('html' in log[0]));
+  const one = (await admin.call('admin/mail-view', undefined, { id: log.find((m) => m.id).id })).json.mail;
+  assert.match(one.html, /<table/);
+  void b0;
+});

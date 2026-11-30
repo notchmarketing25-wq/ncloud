@@ -370,7 +370,7 @@ function mine($db, $res, $uid) { return array_values(array_filter(items_of($db, 
 /* ───────── mail (SMTP when configured in Settings, PHP mail() otherwise) ───────── */
 function smtp_read($fp) { $out = ''; while (($l = fgets($fp, 515)) !== false) { $out .= $l; if (strlen($l) < 4 || $l[3] === ' ') { break; } } return $out; }
 function smtp_cmd($fp, $cmd, $ok) { if ($cmd !== null) { fwrite($fp, $cmd . "\r\n"); } $r = smtp_read($fp); if (!in_array((int) substr($r, 0, 3), (array) $ok, true)) { throw new Exception(trim($r)); } return $r; }
-function smtp_send($c, $to, $subject, $text, $replyTo) {
+function smtp_send($c, $to, $subject, $text, $replyTo, $html = '') {
     $host = $c['host']; $port = (int) $c['port'] ?: 587; $sec = isset($c['secure']) ? $c['secure'] : 'tls';
     $fp = @stream_socket_client(($sec === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port, $en, $es, 6);
     if (!$fp) { throw new Exception('cannot connect to ' . $host . ':' . $port . ' (' . $es . ')'); }
@@ -392,36 +392,95 @@ function smtp_send($c, $to, $subject, $text, $replyTo) {
         smtp_cmd($fp, 'RCPT TO:<' . $to . '>', array(250, 251));
         smtp_cmd($fp, 'DATA', 354);
         $fromName = isset($c['fromName']) && $c['fromName'] !== '' ? '=?UTF-8?B?' . base64_encode($c['fromName']) . '?= ' : '';
-        $h = 'From: ' . $fromName . '<' . $from . ">\r\nTo: <" . $to . ">\r\nSubject: =?UTF-8?B?" . base64_encode($subject) . "?=\r\nDate: " . date('r') . "\r\nMessage-ID: <" . new_id() . '@' . ($me ?: 'localhost') . ">\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n" . ($replyTo ? 'Reply-To: ' . $replyTo . "\r\n" : '');
-        fwrite($fp, $h . "\r\n" . chunk_split(base64_encode($text)) . "\r\n.\r\n");
+        $h = 'From: ' . $fromName . '<' . $from . ">\r\nTo: <" . $to . ">\r\nSubject: =?UTF-8?B?" . base64_encode($subject) . "?=\r\nDate: " . date('r') . "\r\nMessage-ID: <" . new_id() . '@' . ($me ?: 'localhost') . ">\r\nMIME-Version: 1.0\r\n" . ($html !== '' ? mail_mime_head() : "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n") . ($replyTo ? 'Reply-To: ' . $replyTo . "\r\n" : '');
+        fwrite($fp, $h . "\r\n" . ($html !== '' ? mail_mime_body($text, $html) : chunk_split(base64_encode($text))) . "\r\n.\r\n");
         smtp_cmd($fp, null, 250);
         @fwrite($fp, "QUIT\r\n");
     } catch (Exception $e) { @fclose($fp); throw $e; }
     @fclose($fp);
     return true;
 }
-/** Sends a plain-text email. Returns true, or an error string. Never throws. */
+
+/* ───────── branded HTML emails ───────── */
+function mail_design_cfg($db) {
+    $d = meta_get($db, 'emailDesign', array()); if (!is_array($d)) { $d = array(); }
+    $ac = isset($d['accent']) && preg_match('/^#[0-9a-fA-F]{6}$/', (string) $d['accent']) ? $d['accent'] : '';
+    return array('enabled' => isset($d['enabled']) ? !empty($d['enabled']) : true, 'accent' => $ac, 'header' => isset($d['header']) ? (string) $d['header'] : '', 'footer' => isset($d['footer']) ? (string) $d['footer'] : '', 'dark' => !empty($d['dark']));
+}
+function mail_design_clean($b) {
+    $ac = isset($b['accent']) ? trim((string) $b['accent']) : ''; if ($ac !== '' && !preg_match('/^#[0-9a-fA-F]{6}$/', $ac)) { $ac = ''; }
+    return array('enabled' => !empty($b['enabled']), 'accent' => $ac, 'header' => clean_text(isset($b['header']) ? $b['header'] : '', 80), 'footer' => clean_text(isset($b['footer']) ? $b['footer'] : '', 600), 'dark' => !empty($b['dark']));
+}
+function mail_mime_head() { global $NC_MIME; $NC_MIME = 'ncb_' . substr(md5(uniqid('', true)), 0, 20); return 'Content-Type: multipart/alternative; boundary="' . $NC_MIME . "\"\r\n"; }
+function mail_mime_body($text, $html) {
+    global $NC_MIME; $b = $NC_MIME;
+    return '--' . $b . "\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($text)) . "\r\n--" . $b . "\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" . chunk_split(base64_encode($html)) . "\r\n--" . $b . "--";
+}
+/** Wraps a plain-text system email in the branded layout (table based, inline styles, RTL when the text is Arabic). A line "label: https://link" becomes a button. */
+function mail_html($db, $subject, $text, $design = null) {
+    $d = $design !== null ? $design : mail_design_cfg($db);
+    $site = (string) (meta_get($db, 'site', '') ?: 'Notch Cloud');
+    $acc = $d['accent'] !== '' ? $d['accent'] : '#c8f03c';
+    $rtl = (bool) preg_match('/[\x{0600}-\x{06FF}]/u', $subject . $text);
+    $dir = $rtl ? 'rtl' : 'ltr'; $al = $rtl ? 'right' : 'left';
+    $e = function ($v) { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); };
+    $bg = $d['dark'] ? '#0a0a0a' : '#f4f4f2'; $card = $d['dark'] ? '#161616' : '#ffffff'; $fg = $d['dark'] ? '#f4f4f2' : '#0a0a0a'; $mut = $d['dark'] ? '#9a9a96' : '#6b6b6b'; $line = $d['dark'] ? '#2a2a2a' : '#ddddda';
+    $br = meta_get($db, 'brand', array()); $base = site_url($db);
+    $logo = ''; if (is_array($br)) { $lg = !empty($br['logoDark']) ? $br['logoDark'] : (!empty($br['logo']) ? $br['logo'] : ''); if ($lg !== '' && $base !== '' && preg_match('#^uploads/[A-Za-z0-9._\-]+$#', $lg)) { $logo = $base . '/' . $lg; } }
+    $headText = $d['header'] !== '' ? $d['header'] : $site;
+    $brand = $logo !== '' ? '<img src="' . $e($logo) . '" alt="' . $e($site) . '" height="34" style="display:block;height:34px;border:0">' : '<span style="font-size:20px;font-weight:700;color:#ffffff;letter-spacing:.2px">' . $e($headText) . '</span> <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:' . $acc . '"></span>';
+    $paras = preg_split('/\n{2,}/', trim(str_replace("\r", '', $text)));
+    $body = '';
+    foreach ($paras as $pi => $p) {
+        $lines = explode("\n", $p); $url = ''; $label = '';
+        if (count($lines) === 1 && preg_match('#^(.*?)(https?://[^\s<>"\']+)\s*$#u', $lines[0], $m) && $pi > 0) { $url = $m[2]; $label = trim($m[1], " :\t-—"); }
+        if ($url !== '') {
+            if ($label !== '') { $body .= '<p style="margin:0 0 12px;font-size:15px;line-height:1.7;color:' . $fg . '">' . $e($label) . '</p>'; }
+            $body .= '<p style="margin:0 0 18px"><a href="' . $e($url) . '" style="display:inline-block;background:' . $acc . ';color:#0a0a0a;text-decoration:none;font-weight:700;font-size:15px;padding:13px 26px;border-radius:999px">' . $e($rtl ? 'افتح' : 'Open') . ' &rarr;</a></p><p style="margin:0 0 18px;font-size:12px;color:' . $mut . ';word-break:break-all;direction:ltr;text-align:' . $al . '">' . $e($url) . '</p>';
+            continue;
+        }
+        $h = $e(implode("\n", $lines));
+        $h = preg_replace('#(https?://[^\s<&]+)#', '<a href="$1" style="color:' . ($d['dark'] ? $acc : '#5c7a00') . '">$1</a>', $h);
+        $h = nl2br($h, false);
+        $body .= '<p style="margin:0 0 16px;font-size:15px;line-height:1.75;color:' . $fg . '">' . $h . '</p>';
+    }
+    $contact = (string) meta_get($db, 'contactEmail', '');
+    $foot = $d['footer'] !== '' ? nl2br($e($d['footer']), false) : $e($site) . ($contact !== '' ? ' · ' . $e($contact) : '');
+    return '<!doctype html><html lang="' . ($rtl ? 'ar' : 'en') . '" dir="' . $dir . '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' . $e($subject) . '</title></head>'
+        . '<body style="margin:0;padding:0;background:' . $bg . ';font-family:-apple-system,\'Segoe UI\',Tahoma,Arial,sans-serif">'
+        . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:' . $bg . '"><tr><td align="center" style="padding:28px 14px">'
+        . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;direction:' . $dir . '">'
+        . '<tr><td style="background:#0a0a0a;padding:20px 26px;border-radius:18px 18px 0 0;text-align:' . $al . '">' . $brand . '</td></tr>'
+        . '<tr><td style="height:4px;background:' . $acc . ';line-height:4px;font-size:0">&nbsp;</td></tr>'
+        . '<tr><td style="background:' . $card . ';padding:30px 26px 14px;text-align:' . $al . ';border-left:1px solid ' . $line . ';border-right:1px solid ' . $line . '">'
+        . '<h1 style="margin:0 0 20px;font-size:20px;line-height:1.4;color:' . $fg . '">' . $e($subject) . '</h1>' . $body . '</td></tr>'
+        . '<tr><td style="background:' . $card . ';padding:16px 26px 24px;border-radius:0 0 18px 18px;border:1px solid ' . $line . ';border-top:0;text-align:' . $al . ';font-size:12px;line-height:1.6;color:' . $mut . '">' . $foot . '</td></tr>'
+        . '</table></td></tr></table></body></html>';
+}
+/** Sends a system email (branded HTML + plain-text alternative). Returns true, or an error string. Never throws. */
 function nc_mail($db, $to, $subject, $text, $replyTo = '') {
-    $r = nc_mail_send($db, $to, $subject, $text, $replyTo);
+    $html = mail_design_cfg($db)['enabled'] ? mail_html($db, $subject, $text) : '';
+    $r = nc_mail_send($db, $to, $subject, $text, $replyTo, $html);
     $c = meta_get($db, 'smtp', array());
-    mail_log($to, $subject, $r, $text, $replyTo, !empty($c['from']) ? $c['from'] : (string) meta_get($db, 'contactEmail', ''));
+    mail_log($to, $subject, $r, $text, $replyTo, !empty($c['from']) ? $c['from'] : (string) meta_get($db, 'contactEmail', ''), $html);
     return $r;
 }
 /** Every message the system sends is kept (as sent: sender, recipient, subject, body) so the admin can open it later. */
-function mail_log($to, $subject, $r, $text = '', $replyTo = '', $from = '') {
+function mail_log($to, $subject, $r, $text = '', $replyTo = '', $from = '', $html = '') {
     static $busy = false; if ($busy) { return; } $busy = true;
-    try { db_update(function (&$db) use ($to, $subject, $r, $text, $replyTo, $from) { $l = meta_get($db, 'mailLog', array()); array_unshift($l, array('id' => new_id(), 'at' => gmdate('c'), 'to' => clean_email($to), 'from' => (string) $from, 'replyTo' => (string) $replyTo, 'subject' => nc_substr($subject, 160), 'body' => nc_substr((string) $text, 12000), 'ok' => $r === true, 'err' => $r === true ? '' : nc_substr((string) $r, 160))); $db['meta']['mailLog'] = array_slice($l, 0, 300); }); } catch (Exception $e) { /* logging must never break sending */ }
+    try { db_update(function (&$db) use ($to, $subject, $r, $text, $replyTo, $from, $html) { $l = meta_get($db, 'mailLog', array()); array_unshift($l, array('id' => new_id(), 'at' => gmdate('c'), 'to' => clean_email($to), 'from' => (string) $from, 'replyTo' => (string) $replyTo, 'subject' => nc_substr($subject, 160), 'body' => nc_substr((string) $text, 12000), 'html' => $html, 'ok' => $r === true, 'err' => $r === true ? '' : nc_substr((string) $r, 160))); foreach ($l as $n => $e) { if ($n >= 40 && isset($e['html'])) { $l[$n]['html'] = ''; } } $db['meta']['mailLog'] = array_slice($l, 0, 300); }); } catch (Exception $e) { /* logging must never break sending */ }
     $busy = false;
 }
-function nc_mail_send($db, $to, $subject, $text, $replyTo = '') {
+function nc_mail_send($db, $to, $subject, $text, $replyTo = '', $html = '') {
     $to = clean_email($to);
     if (!filter_var($to, FILTER_VALIDATE_EMAIL) || preg_match('/[\r\n]/', $subject . $replyTo)) { return 'invalid address'; }
     $c = meta_get($db, 'smtp', array());
     if (!empty($c['host'])) {
-        try { smtp_send($c + array('port' => 587, 'secure' => 'tls', 'user' => '', 'pass' => '', 'from' => '', 'fromName' => ''), $to, $subject, $text, $replyTo); return true; } catch (Exception $e) { return 'smtp: ' . $e->getMessage(); }
+        try { smtp_send($c + array('port' => 587, 'secure' => 'tls', 'user' => '', 'pass' => '', 'from' => '', 'fromName' => ''), $to, $subject, $text, $replyTo, $html); return true; } catch (Exception $e) { return 'smtp: ' . $e->getMessage(); }
     }
     if (!function_exists('mail')) { return 'mail() is not available'; }
     $from = meta_get($db, 'contactEmail', '');
+    if ($html !== '') { $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', mail_mime_body($text, $html), "MIME-Version: 1.0\r\n" . mail_mime_head() . ($from ? 'From: ' . $from . "\r\n" : '') . ($replyTo ? 'Reply-To: ' . $replyTo . "\r\n" : '')); return $ok ? true : 'mail() failed'; }
     $ok = @mail($to, '=?UTF-8?B?' . base64_encode($subject) . '?=', $text, "Content-Type: text/plain; charset=UTF-8\r\n" . ($from ? 'From: ' . $from . "\r\n" : '') . ($replyTo ? 'Reply-To: ' . $replyTo . "\r\n" : ''));
     return $ok ? true : 'mail() failed';
 }
@@ -1875,7 +1934,7 @@ switch ($r) {
                 'phone' => meta_get($db, 'phone', ''), 'whatsapp' => meta_get($db, 'whatsapp', ''), 'address' => meta_get($db, 'address', ''), 'allowRegistration' => (bool) meta_get($db, 'allowRegistration', true),
                 'brand' => meta_get($db, 'brand', new stdClass()), 'business' => meta_get($db, 'business', new stdClass()),
                 'payments' => meta_get($db, 'payments', array()), 'webmailUrl' => meta_get($db, 'webmailUrl', 'https://mail.hostinger.com'),
-                'imap' => imap_cfg($db), 'smtpOut' => (function ($c) { return array('host' => isset($c['host']) ? $c['host'] : '', 'port' => isset($c['port']) ? (int) $c['port'] : 465, 'secure' => isset($c['secure']) ? $c['secure'] : 'ssl'); })(meta_get($db, 'smtpOut', array())), 'terms' => terms_cfg($db), 'suspendAfterDays' => (int) meta_get($db, 'suspendAfterDays', 0), 'taxes' => inv_taxes($db), 'taxInclusive' => (bool) meta_get($db, 'taxInclusive', true), 'invoicePrefix' => meta_get($db, 'invoicePrefix', 'INV-'), 'defaultLang' => meta_get($db, 'defaultLang', 'ar'), 'siteUrl' => meta_get($db, 'siteUrl', ''), 'cleanUrls' => (bool) meta_get($db, 'cleanUrls', false), 'lateFee' => late_fee_global($db), 'taxRate' => (float) meta_get($db, 'taxRate', 0), 'autoActivate' => (bool) meta_get($db, 'autoActivate', false), 'autoRenewInvoices' => (bool) meta_get($db, 'autoRenewInvoices', true),
+                'imap' => imap_cfg($db), 'smtpOut' => (function ($c) { return array('host' => isset($c['host']) ? $c['host'] : '', 'port' => isset($c['port']) ? (int) $c['port'] : 465, 'secure' => isset($c['secure']) ? $c['secure'] : 'ssl'); })(meta_get($db, 'smtpOut', array())), 'terms' => terms_cfg($db), 'suspendAfterDays' => (int) meta_get($db, 'suspendAfterDays', 0), 'taxes' => inv_taxes($db), 'taxInclusive' => (bool) meta_get($db, 'taxInclusive', true), 'invoicePrefix' => meta_get($db, 'invoicePrefix', 'INV-'), 'defaultLang' => meta_get($db, 'defaultLang', 'ar'), 'siteUrl' => meta_get($db, 'siteUrl', ''), 'cleanUrls' => (bool) meta_get($db, 'cleanUrls', false), 'emailDesign' => mail_design_cfg($db), 'lateFee' => late_fee_global($db), 'taxRate' => (float) meta_get($db, 'taxRate', 0), 'autoActivate' => (bool) meta_get($db, 'autoActivate', false), 'autoRenewInvoices' => (bool) meta_get($db, 'autoRenewInvoices', true),
                 'smtp' => smtp_public(meta_get($db, 'smtp', array())), 'gateways' => gw_public(meta_get($db, 'gateways', array())), 'coupons' => meta_get($db, 'coupons', array()),
                 'cronKey' => cron_key($db), 'lastDaily' => meta_get($db, 'lastDaily', ''), 'providerRegister' => (bool) meta_get($db, 'providerRegister', false), 'providerRenew' => (bool) meta_get($db, 'providerRenew', false)));
         }
@@ -1915,6 +1974,7 @@ switch ($r) {
         if (isset($b['imap']) && is_array($b['imap'])) { $extra['imap'] = array('host' => preg_replace('/[^A-Za-z0-9.\-]/', '', (string) (isset($b['imap']['host']) ? $b['imap']['host'] : '')), 'port' => max(1, min(65535, (int) (isset($b['imap']['port']) ? $b['imap']['port'] : 993))), 'secure' => isset($b['imap']['secure']) && $b['imap']['secure'] === 'none' ? 'none' : 'ssl'); }
         if (isset($b['suspendAfterDays'])) { $extra['suspendAfterDays'] = max(0, min(365, (int) $b['suspendAfterDays'])); }
         if (isset($b['taxInclusive'])) { $extra['taxInclusive'] = !empty($b['taxInclusive']); }
+        if (isset($b['emailDesign']) && is_array($b['emailDesign'])) { $extra['emailDesign'] = mail_design_clean($b['emailDesign']); }
         if (isset($b['lateFee']) && is_array($b['lateFee'])) { $lf = late_fee_clean($b['lateFee']); $lf['enabled'] = !empty($b['lateFee']['enabled']); unset($lf['mode']); $extra['lateFee'] = $lf; }
         if (isset($b['invoicePrefix'])) { $extra['invoicePrefix'] = preg_replace('/[^A-Za-z0-9 _\-]/', '', substr((string) $b['invoicePrefix'], 0, 12)); }
         if (isset($b['defaultLang'])) { $extra['defaultLang'] = $b['defaultLang'] === 'en' ? 'en' : 'ar'; }
@@ -2479,12 +2539,19 @@ switch ($r) {
         $db = db_read();
         $to = isset($_GET['to']) ? clean_email($_GET['to']) : '';
         $l = array_values(array_filter((array) meta_get($db, 'mailLog', array()), function ($e) use ($to) { return $to === '' || $e['to'] === $to; }));
-        out(array('log' => array_map(function ($e) { unset($e['body']); return $e; }, array_slice($l, 0, 200))));
+        out(array('log' => array_map(function ($e) { unset($e['body'], $e['html']); return $e; }, array_slice($l, 0, 200))));
+
+    case 'admin/mail-preview':
+        // Renders the branded layout for the designer (unsaved settings) so the admin sees exactly what a client gets.
+        need_admin(); require_post(); $b = body(); $db = db_read();
+        $dz = isset($b['design']) && is_array($b['design']) ? mail_design_clean($b['design']) : mail_design_cfg($db);
+        $sub = clean_text(isset($b['subject']) ? $b['subject'] : 'Invoice INV-1001 — 1500 EGP', 160); $tx = clean_text(isset($b['text']) ? $b['text'] : "Hello Mona,\n\nInvoice INV-1001 for 1500 EGP (Business hosting), due 2026-12-15.\n\nView it here: " . (site_url($db) ?: 'https://example.com') . "/#/portal/invoices/abc\n\nThank you.", 4000);
+        out(array('html' => mail_html($db, $sub, $tx, $dz)));
 
     case 'admin/mail-view':
         need_admin();
         $db = db_read(); $id = isset($_GET['id']) ? (string) $_GET['id'] : '';
-        foreach ((array) meta_get($db, 'mailLog', array()) as $e) { if (isset($e['id']) && $e['id'] === $id) { out(array('mail' => $e)); } }
+        foreach ((array) meta_get($db, 'mailLog', array()) as $e) { if (isset($e['id']) && $e['id'] === $id) { $e['htmlKept'] = !empty($e['html']); if (empty($e['html']) && !empty($e['body'])) { $e['html'] = mail_html($db, $e['subject'], $e['body']); } out(array('mail' => $e)); } }
         fail('email not found', 404);
 
     case 'admin/client-export':

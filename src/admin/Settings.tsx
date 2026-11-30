@@ -9,9 +9,10 @@ import type { Coupon } from '../lib/types';
 import { errText } from './errors';
 import { LATE_DEFAULT, LateFeeEditor, type LateFee } from './LateFee';
 import { buildTerms } from './termsTemplate';
+import { DESIGN_DEFAULT, EmailDesignEditor, type EmailDesign } from './EmailDesign';
 
 const PAY_TYPES: [string, string, string][] = [['instapay', 'إنستا باي (InstaPay)', 'InstaPay'], ['fawateerk', 'فواتيرك', 'Fawateerk'], ['stripe', 'دفع أونلاين بالبطاقة (Stripe)', 'Online card (Stripe)'], ['paymob', 'دفع أونلاين (Paymob)', 'Online (Paymob)'], ['bank', 'تحويل بنكي', 'Bank transfer'], ['wallet', 'محفظة / إنستا باي', 'Wallet / InstaPay'], ['card', 'بطاقة / رابط دفع', 'Card / payment link'], ['cash', 'كاش', 'Cash'], ['other', 'أخرى', 'Other']];
-type Full = Settings & { version?: string; lateFee?: LateFee };
+type Full = Settings & { version?: string; lateFee?: LateFee; emailDesign?: EmailDesign };
 const GOVS = ['Cairo', 'Giza', 'Alexandria', 'Qalyubia', 'Sharqia', 'Dakahlia', 'Gharbia', 'Monufia', 'Beheira', 'Kafr El-Sheikh', 'Damietta', 'Port Said', 'Ismailia', 'Suez', 'North Sinai', 'South Sinai', 'Fayoum', 'Beni Suef', 'Minya', 'Asyut', 'Sohag', 'Qena', 'Luxor', 'Aswan', 'Red Sea', 'New Valley', 'Matrouh'];
 
 /** Admin → Settings: grouped menu with search on the left, one page of cards per area on the right. */
@@ -31,7 +32,7 @@ export function AdminSettings() {
   const groups = useMemo<{ title: string; items: { id: string; label: string; to?: string }[] }[]>(() => [
     { title: t('الشركة', 'Company'), items: [{ id: 'general', label: t('عام', 'General') }, { id: 'branding', label: t('الهوية البصرية', 'Branding') }, { id: 'accounts', label: t('حسابات العملاء', 'Customer accounts') }, { id: 'store', label: t('المتجر والضريبة', 'Store & tax') }, { id: 'terms', label: t('الشروط والأحكام', 'Terms & conditions') }] },
     { title: t('المبيعات', 'Sales'), items: [{ id: 'plans', label: t('الباقات والأسعار', 'Plans & prices'), to: '/admin/plans' }, { id: 'orders', label: t('الطلبات', 'Orders'), to: '/admin/orders' }, { id: 'payments', label: t('وسائل الدفع', 'Payment methods') }, { id: 'coupons', label: t('كوبونات الخصم', 'Coupons') }, { id: 'renewals', label: t('التجديد والمزوّدين', 'Renewals & providers') }, { id: 'tld', label: t('أسعار الدومينات', 'TLD pricing'), to: '/admin/pricing' }, { id: 'purchases', label: t('فواتير الشراء', 'Purchases'), to: '/admin/purchases' }] },
-    { title: t('التطبيقات', 'Apps & tools'), items: [{ id: 'apps', label: t('التطبيقات', 'Apps'), to: '/admin/apps' }, { id: 'email', label: t('الإيميل (SMTP)', 'Email (SMTP)') }, { id: 'system', label: t('فحص النظام', 'System check') }, { id: 'updates', label: t('التحديثات', 'Updates'), to: '/admin/updates' }, { id: 'activity', label: t('سجل النشاط', 'Activity'), to: '/admin/activity' }] },
+    { title: t('التطبيقات', 'Apps & tools'), items: [{ id: 'apps', label: t('التطبيقات', 'Apps'), to: '/admin/apps' }, { id: 'email', label: t('الإيميل (SMTP)', 'Email (SMTP)') }, { id: 'emaildesign', label: t('تصميم الإيميلات', 'Email design') }, { id: 'system', label: t('فحص النظام', 'System check') }, { id: 'updates', label: t('التحديثات', 'Updates'), to: '/admin/updates' }, { id: 'activity', label: t('سجل النشاط', 'Activity'), to: '/admin/activity' }] },
     { title: t('الحساب', 'Account'), items: [{ id: 'account', label: t('حسابي', 'My account'), to: '/admin/account' }] },
   ], [t]);
   if (!s || !saved) return <Page title={t('الإعدادات', 'Settings')}>{err ? <div className="form-error">{err}</div> : <p className="muted">…</p>}</Page>;
@@ -166,6 +167,12 @@ export function AdminSettings() {
                 {field('dl', t('اللغة الأساسية للموقع', 'Default site language'), <select id="dl" className="select" value={s.defaultLang ?? 'ar'} onChange={(e) => set({ defaultLang: e.target.value as 'ar' | 'en' })}><option value="ar">العربية</option><option value="en">English</option></select>, t('اللغة اللي بتفتح بيها الصفحة لأي زائر جديد. اللي بيغيّر اللغة بنفسه بتتفتح له اللغة اللي اختارها.', 'The language a new visitor sees first. Visitors who switch language keep their own choice.'), false)}
                 <label className="check" style={{ gridColumn: '1 / -1' }}><input type="checkbox" checked={s.allowRegistration !== false} onChange={(e) => set({ allowRegistration: e.target.checked })} /> {t('اسمح للعملاء الجدد بإنشاء حساب من الموقع', 'Let new customers create an account on the website')}</label>
               </>)}
+            </>
+          )}
+
+          {section === 'emaildesign' && (
+            <>
+              {card(t('تصميم الإيميلات', 'Email design'), t('كل إيميل بيوصل للعميل (فواتير، طلبات، تذكيرات، ترحيب…) بيتغلّف بالتصميم ده. المعاينة على اليمين هي اللي هيشوفها العميل بالظبط.', 'Every email a client receives (invoices, orders, reminders, welcome…) is wrapped in this design. The preview is what the client will see.'), <EmailDesignEditor v={s.emailDesign ?? DESIGN_DEFAULT} onChange={(emailDesign) => set({ emailDesign })} />)}
             </>
           )}
 

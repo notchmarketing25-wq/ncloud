@@ -582,3 +582,9 @@
 .qs-list li.muted { padding: 10px 12px; }
 .qs-list button { display: flex; gap: 8px; align-items: center; width: 100%; text-align: start; padding: 9px 12px; border: 0; background: transparent; border-radius: 10px; font: inherit; cursor: pointer; }
 .qs-list button:hover { background: rgba(0, 0, 0, .05); }
+.ed { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 20px; grid-column: 1 / -1; align-items: start; }
+.ed-form { display: grid; gap: 14px; }
+.ed-prev { display: grid; gap: 10px; }
+.mail-frame { width: 100%; border: 1px solid var(--nt-fog); border-radius: 16px; background: #f4f4f2; }
+.mail-tabs { display: flex; gap: 6px; margin: 12px 0 8px; }
+@media (max-width: 900px) { .ed { grid-template-columns: 1fr; } }

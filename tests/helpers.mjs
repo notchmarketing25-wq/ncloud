@@ -46,7 +46,13 @@ export function readMail(m) {
   const subj = /^Subject: (.*)$/m.exec(head)?.[1] ?? '';
   const subject = subj.startsWith('=?UTF-8?B?') ? Buffer.from(subj.slice(10, -2), 'base64').toString('utf8') : subj;
   let body = rest.join('\n\n');
-  if (/Content-Transfer-Encoding: base64/i.test(head)) body = Buffer.from(body.replace(/\s+/g, ''), 'base64').toString('utf8');
+  const bd = /boundary="([^"]+)"/.exec(head)?.[1];
+  if (bd) {
+    // multipart/alternative: the plain-text part is what the tests assert on
+    const part = body.split('--' + bd).find((x) => /text\/plain/i.test(x)) ?? '';
+    body = part.split('\n\n').slice(1).join('\n\n');
+    body = Buffer.from(body.replace(/\s+/g, ''), 'base64').toString('utf8');
+  } else if (/Content-Transfer-Encoding: base64/i.test(head)) body = Buffer.from(body.replace(/\s+/g, ''), 'base64').toString('utf8');
   return { to: m.to, subject, body };
 }
 
