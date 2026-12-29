@@ -10,12 +10,12 @@
  *
  * Signature: X-Notch-Timestamp (unix seconds) and X-Notch-Signature = hex HMAC-SHA256 of "timestamp.rawBody" with the shared key.
  * Body: {"source":"cloud","version":1,"sent_at":"…","records":[ … ]}   Answer: 200 {"ok":true,"applied":n,"skipped":[{"external_id","reason"}]}
- * Records: customer | invoice (embeds its customer) | invoice_deleted | expense | expense_deleted. See biz_record_* below.
+ * Records: customer | invoice (embeds its customer; add_funds marks a client-credit top-up) | invoice_deleted | expense | expense_deleted. See biz_record_* below.
  */
 
 function biz_cfg($db) {
     $c = meta_get($db, 'bizSync', array());
-    return array('expenses' => !empty($c['expenses']), 'on' => !empty($c['on']), 'url' => isset($c['url']) ? (string) $c['url'] : '', 'secret' => isset($c['secret']) ? (string) $c['secret'] : '');
+    return array('expenses' => !isset($c['expenses']) || !empty($c['expenses']), 'on' => !empty($c['on']), 'url' => isset($c['url']) ? (string) $c['url'] : '', 'secret' => isset($c['secret']) ? (string) $c['secret'] : '');
 }
 function biz_ready($db) { $c = biz_cfg($db); return $c['on'] && $c['url'] !== '' && $c['secret'] !== ''; }
 /** Takes away what a paste can add by accident: invisible format characters, spaces and wrapping quotes. */
@@ -41,7 +41,7 @@ function biz_invoice($db, $inv) {
     $items = array();
     foreach ($inv['items'] as $it) { $items[] = array('desc' => (string) $it['desc'], 'amount' => round((float) $it['amount'], 2), 'taxed' => !empty($it['taxed']), 'late_fee' => !empty($it['late'])); }
     return array('type' => 'invoice', 'external_id' => (string) $inv['id'], 'number' => (string) $inv['number'], 'customer_id' => (string) $inv['uid'], 'customer' => $ui >= 0 ? biz_customer($db['users'][$ui]) : null,
-        'status' => (string) $inv['status'], 'currency' => meta_get($db, 'currency', '') ?: 'EGP', 'description' => isset($inv['item']) ? (string) $inv['item'] : '', 'items' => $items,
+        'add_funds' => !empty($inv['addFunds']), 'status' => (string) $inv['status'], 'currency' => meta_get($db, 'currency', '') ?: 'EGP', 'description' => isset($inv['item']) ? (string) $inv['item'] : '', 'items' => $items,
         'discount' => round((float) (isset($inv['discount']) ? $inv['discount'] : 0), 2), 'tax_lines' => $inv['taxes'], 'tax_inclusive' => !empty($inv['inclusive']), 'total' => round((float) $inv['amount'], 2),
         'paid' => $inv['paid'], 'balance' => $inv['balance'], 'issued_at' => isset($inv['date']) ? $inv['date'] : substr((string) $inv['created'], 0, 10), 'due_date' => isset($inv['dueDate']) ? $inv['dueDate'] : null,
         'paid_at' => isset($inv['paidAt']) ? $inv['paidAt'] : null, 'payments' => biz_payments($inv));
@@ -69,7 +69,7 @@ function biz_enqueue($old, &$new) {
         if (!isset($oi[$id]) || nc_j($oi[$id]) !== nc_j($inv) || (isset($nu[$inv['uid']]) && isset($ou[$inv['uid']]) && $nu[$inv['uid']] !== $ou[$inv['uid']])) { $add('i:' . $id, 'invoice', $id); }
     }
     foreach ($oi as $id => $inv) { if (!isset($ni[$id])) { $add('i:' . $id, 'invoice_deleted', $id); } }
-    // Purchases go only when Business accepts them (bizSync.expenses): the receiver today takes customers and invoices.
+    // Purchases (our expenses) go unless an admin switched them off (bizSync.expenses = false).
     $withExp = biz_cfg($new)['expenses'];
     $op = $withExp ? $map(items_of($old, 'purchases')) : array(); $np = $withExp ? $map(items_of($new, 'purchases')) : array();
     foreach ($np as $id => $p) { if (!isset($op[$id]) || nc_j($op[$id]) !== nc_j($p)) { $add('p:' . $id, 'expense', $id); } }
@@ -155,6 +155,7 @@ function biz_dry_run() {
     $records = array();
     foreach ($db['users'] as $u) { if ($u['role'] !== 'admin') { $records[] = biz_customer($u); } }
     foreach (items_of($db, 'invoices') as $inv) { $records[] = biz_invoice($db, $inv); }
+    if ($cfg['expenses']) { foreach (items_of($db, 'purchases') as $p) { $records[] = biz_expense($db, $p); } }
     $would = 0; $skipped = array(); $err = ''; $sent = 0;
     foreach (array_chunk($records, 40) as $chunk) {
         list($code, $res, $e) = biz_post($cfg['url'], $key, array('source' => 'cloud', 'version' => 1, 'dry_run' => true, 'sent_at' => gmdate('c'), 'records' => $chunk));

@@ -102,7 +102,7 @@ test('only admins reach the sync settings', async () => {
   assert.equal((await c.call('admin/biz')).status, 403);
 });
 
-test('preview asks the receiver with dry_run and leaves our queue alone; purchases are not sent unless allowed', async () => {
+test('preview asks the receiver with dry_run and leaves our queue alone; purchases are sent as expenses', async () => {
   hits = [];
   const before = (await admin.call('admin/biz')).json.queued;
   const r = await admin.call('admin/biz-dry', {});
@@ -112,5 +112,5 @@ test('preview asks the receiver with dry_run and leaves our queue alone; purchas
   hits = [];
   await admin.call('admin/item-save', { item: { item: 'Domain buy', amount: 50, status: 'due' } }, { res: 'purchases' });
   await wait(400);
-  assert.equal(records().some((x) => x.type === 'expense'), false);
+  const ex = records().find((x) => x.type === 'expense'); assert.ok(ex); assert.equal(ex.amount, 50); assert.equal(ex.status, 'due');
 });
