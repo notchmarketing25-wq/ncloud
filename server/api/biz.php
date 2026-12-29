@@ -162,7 +162,15 @@ function biz_dry_run() {
         $sent += count($chunk); $would += isset($res['would_apply']) ? (int) $res['would_apply'] : 0;
         if (!empty($res['skipped']) && is_array($res['skipped'])) { $skipped = array_merge($skipped, $res['skipped']); }
     }
-    return array('ok' => $err === '', 'would_apply' => $would, 'skipped' => array_slice($skipped, 0, 200), 'skipped_count' => count($skipped), 'error' => $err, 'sent' => $sent);
+    // what was left out, with its invoice number, amount and reason, and the total, so nothing goes missing from Business unnoticed
+    $byId = array(); foreach ($records as $rec) { if ($rec['type'] === 'invoice') { $byId[$rec['external_id']] = $rec; } }
+    $list = array(); $total = 0.0;
+    foreach ($skipped as $x) {
+        $id = isset($x['external_id']) ? (string) $x['external_id'] : ''; $inv = isset($byId[$id]) ? $byId[$id] : null;
+        if ($inv) { $total += (float) $inv['total']; }
+        $list[] = array('external_id' => $id, 'kind' => isset($x['kind']) ? $x['kind'] : '', 'reason' => isset($x['reason']) ? $x['reason'] : '', 'number' => $inv ? $inv['number'] : '', 'total' => $inv ? $inv['total'] : null, 'status' => $inv ? $inv['status'] : '', 'currency' => $inv ? $inv['currency'] : '');
+    }
+    return array('ok' => $err === '', 'would_apply' => $would, 'skipped' => array_slice($list, 0, 200), 'skipped_count' => count($skipped), 'skipped_total' => round($total, 2), 'error' => $err, 'sent' => $sent);
 }
 
 /** After the answer is out: sends what this request queued, without making the visitor wait. */
