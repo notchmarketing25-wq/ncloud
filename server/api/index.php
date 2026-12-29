@@ -2906,6 +2906,7 @@ switch ($r) {
     case 'admin/biz-test':
     case 'admin/biz-send':
     case 'admin/biz-all':
+    case 'admin/biz-dry':
         // Notch Business sync: settings, a signed test, send now, and the one-off "send everything".
         $me = need_admin();
         require_once __DIR__ . '/providers.php';
@@ -2936,6 +2937,7 @@ switch ($r) {
             list($code, $res, $err) = biz_post($c['url'], $k, array('source' => 'cloud', 'version' => 1, 'sent_at' => gmdate('c'), 'ping' => true, 'records' => array()));
             out(array('ok' => $code >= 200 && $code < 300 && is_array($res) && !empty($res['ok']), 'code' => $code, 'error' => $err, 'answer' => $res));
         }
+        if ($r === 'admin/biz-dry') { out(biz_dry_run()); }
         if ($r === 'admin/biz-all') {
             if (!biz_ready($db)) { fail('turn the sync on first', 409); }
             $n = db_update(function (&$d) use ($me) { $n = biz_queue_all($d); log_act($d, $me, 'biz-sync-all', (string) $n); return $n; });

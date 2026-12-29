@@ -345,6 +345,7 @@ function BizSync() {
   const save = () => run(async () => { take(await post<BizState>('admin/biz-save', { url, key, on })); setMsg(t('اتحفظ', 'Saved')); });
   const test = () => run(async () => { const r = await post<{ ok: boolean; code: number; error: string }>('admin/biz-test'); setMsg(r.ok ? t('الاتصال شغال والتوقيع مقبول', 'Connected: the signature was accepted') : t(`فشل الاتصال (${r.code || r.error})`, `Connection failed (${r.code || r.error})`)); });
   const send = () => run(async () => { const r = await post<BizState & { sent: number; error: string }>('admin/biz-send'); take(r); setMsg(r.error ? '' : t(`اتبعت ${r.sent}`, `Sent ${r.sent}`)); if (r.error) setErr(r.error); });
+  const dry = () => run(async () => { const r = await post<{ ok: boolean; would_apply: number; skipped_count: number; skipped: { kind?: string; external_id: string; reason: string }[]; error: string }>('admin/biz-dry'); if (r.error) setErr(r.error); else setMsg(t(`معاينة بدون كتابة: هيتطبق ${r.would_apply}، واتسكب ${r.skipped_count}`, `Preview, nothing written: ${r.would_apply} would apply, ${r.skipped_count} skipped`) + (r.skipped.length ? ' · ' + r.skipped.slice(0, 8).map((x) => `${x.external_id}: ${x.reason}`).join(' | ') : '')); });
   const all = () => { if (!window.confirm(t('هيبعت كل العملاء والفواتير والمشتريات الحالية لـ Notch Business. متأكد؟', 'This sends every current client, invoice and purchase to Notch Business. Continue?'))) return; run(async () => { const r = await post<BizState & { sent: number; queued: number; error: string }>('admin/biz-all'); take(r); setMsg(t(`اتحط في الطابور ${r.queued} واتبعت ${r.sent}`, `Queued ${r.queued}, sent ${r.sent}`)); if (r.error) setErr(r.error); }); };
   return (
     <div className="set-card">
@@ -358,6 +359,7 @@ function BizSync() {
         <div className="row-actions" style={{ gridColumn: '1 / -1' }}>
           <button type="button" className="btn btn-accent btn-sm" disabled={busy} onClick={save}>{t('حفظ', 'Save')}</button>
           <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !d.hasKey} onClick={test}>{t('جرّب الاتصال', 'Test connection')}</button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !d.hasKey} onClick={dry}>{t('معاينة بدون كتابة', 'Preview (writes nothing)')}</button>
           <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !d.on} onClick={send}>{t(`ابعت المتبقي (${d.queued})`, `Send queued (${d.queued})`)}</button>
           <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !d.on} onClick={all}>{t('ابعت كل حاجة (مرة واحدة)', 'Send everything (once)')}</button>
         </div>

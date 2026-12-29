@@ -15,7 +15,7 @@
 
 function biz_cfg($db) {
     $c = meta_get($db, 'bizSync', array());
-    return array('on' => !empty($c['on']), 'url' => isset($c['url']) ? (string) $c['url'] : '', 'secret' => isset($c['secret']) ? (string) $c['secret'] : '');
+    return array('expenses' => !empty($c['expenses']), 'on' => !empty($c['on']), 'url' => isset($c['url']) ? (string) $c['url'] : '', 'secret' => isset($c['secret']) ? (string) $c['secret'] : '');
 }
 function biz_ready($db) { $c = biz_cfg($db); return $c['on'] && $c['url'] !== '' && $c['secret'] !== ''; }
 /** Takes away what a paste can add by accident: invisible format characters, spaces and wrapping quotes. */
@@ -69,7 +69,9 @@ function biz_enqueue($old, &$new) {
         if (!isset($oi[$id]) || nc_j($oi[$id]) !== nc_j($inv) || (isset($nu[$inv['uid']]) && isset($ou[$inv['uid']]) && $nu[$inv['uid']] !== $ou[$inv['uid']])) { $add('i:' . $id, 'invoice', $id); }
     }
     foreach ($oi as $id => $inv) { if (!isset($ni[$id])) { $add('i:' . $id, 'invoice_deleted', $id); } }
-    $op = $map(items_of($old, 'purchases')); $np = $map(items_of($new, 'purchases'));
+    // Purchases go only when Business accepts them (bizSync.expenses): the receiver today takes customers and invoices.
+    $withExp = biz_cfg($new)['expenses'];
+    $op = $withExp ? $map(items_of($old, 'purchases')) : array(); $np = $withExp ? $map(items_of($new, 'purchases')) : array();
     foreach ($np as $id => $p) { if (!isset($op[$id]) || nc_j($op[$id]) !== nc_j($p)) { $add('p:' . $id, 'expense', $id); } }
     foreach ($op as $id => $p) { if (!isset($np[$id])) { $add('p:' . $id, 'expense_deleted', $id); } }
     if ($n > 0) { $new['meta']['bizQueue'] = $q; $NC_BIZ_DIRTY = true; }
@@ -81,7 +83,7 @@ function biz_queue_all(&$db) {
     $stamp = microtime(true); $n = 0;
     foreach ($db['users'] as $u) { if ($u['role'] !== 'admin') { $q['c:' . $u['id']] = array('k' => 'customer', 'id' => (string) $u['id'], 'at' => $stamp); $n++; } }
     foreach (items_of($db, 'invoices') as $i) { $q['i:' . $i['id']] = array('k' => 'invoice', 'id' => (string) $i['id'], 'at' => $stamp); $n++; }
-    foreach (items_of($db, 'purchases') as $p) { $q['p:' . $p['id']] = array('k' => 'expense', 'id' => (string) $p['id'], 'at' => $stamp); $n++; }
+    if (biz_cfg($db)['expenses']) { foreach (items_of($db, 'purchases') as $p) { $q['p:' . $p['id']] = array('k' => 'expense', 'id' => (string) $p['id'], 'at' => $stamp); $n++; } }
     $db['meta']['bizQueue'] = $q;
     return $n;
 }
@@ -141,6 +143,26 @@ function biz_flush($force = false, $max = 40) {
         return count($q);
     });
     return array('sent' => $sent, 'left' => $left, 'error' => $msg);
+}
+
+/**
+ * Asks the receiver what it WOULD do with every current customer and invoice (dry_run: nothing is written there, and our queue is untouched).
+ * Returns array('ok', 'would_apply', 'skipped' => [...], 'error', 'sent').
+ */
+function biz_dry_run() {
+    $db = db_read(); $cfg = biz_cfg($db); $key = biz_key($db);
+    if ($cfg['url'] === '' || $key === '') { return array('ok' => false, 'would_apply' => 0, 'skipped' => array(), 'error' => 'enter the address and the shared key first', 'sent' => 0); }
+    $records = array();
+    foreach ($db['users'] as $u) { if ($u['role'] !== 'admin') { $records[] = biz_customer($u); } }
+    foreach (items_of($db, 'invoices') as $inv) { $records[] = biz_invoice($db, $inv); }
+    $would = 0; $skipped = array(); $err = ''; $sent = 0;
+    foreach (array_chunk($records, 40) as $chunk) {
+        list($code, $res, $e) = biz_post($cfg['url'], $key, array('source' => 'cloud', 'version' => 1, 'dry_run' => true, 'sent_at' => gmdate('c'), 'records' => $chunk));
+        if (!($code >= 200 && $code < 300 && is_array($res))) { $err = $e !== '' ? $e : 'HTTP ' . $code; if ($code === 409 && is_array($res) && !empty($res['skipped'])) { $skipped = array_merge($skipped, $res['skipped']); $sent += count($chunk); continue; } break; }
+        $sent += count($chunk); $would += isset($res['would_apply']) ? (int) $res['would_apply'] : 0;
+        if (!empty($res['skipped']) && is_array($res['skipped'])) { $skipped = array_merge($skipped, $res['skipped']); }
+    }
+    return array('ok' => $err === '', 'would_apply' => $would, 'skipped' => array_slice($skipped, 0, 200), 'skipped_count' => count($skipped), 'error' => $err, 'sent' => $sent);
 }
 
 /** After the answer is out: sends what this request queued, without making the visitor wait. */

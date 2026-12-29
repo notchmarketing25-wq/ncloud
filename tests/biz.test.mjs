@@ -21,6 +21,7 @@ before(async () => {
       const good = createHmac('sha256', KEY).update(`${ts}.${raw}`).digest('hex') === req.headers['x-notch-signature'];
       hits.push({ good, body: good ? JSON.parse(raw) : null });
       if (mode === 'down') { res.writeHead(503); return res.end('{}'); }
+      if (good && JSON.parse(raw).dry_run) { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, would_apply: JSON.parse(raw).records.length, skipped: [{ kind: 'invoice', external_id: 'x', reason: 'draft' }] })); }
       res.writeHead(good ? 200 : 401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: good, applied: good ? JSON.parse(raw).records.length : 0 }));
     });
   });
@@ -99,4 +100,17 @@ test('a deleted invoice is announced, and "send everything" resends the lot', as
 test('only admins reach the sync settings', async () => {
   const c = S.client(); await c.login(CLIENT.email, CLIENT.password);
   assert.equal((await c.call('admin/biz')).status, 403);
+});
+
+test('preview asks the receiver with dry_run and leaves our queue alone; purchases are not sent unless allowed', async () => {
+  hits = [];
+  const before = (await admin.call('admin/biz')).json.queued;
+  const r = await admin.call('admin/biz-dry', {});
+  assert.equal(r.json.ok, true); assert.ok(r.json.would_apply >= 3); assert.equal(r.json.skipped_count >= 1, true);
+  assert.ok(hits.length >= 1 && hits.every((h) => h.body.dry_run === true));
+  assert.equal((await admin.call('admin/biz')).json.queued, before);
+  hits = [];
+  await admin.call('admin/item-save', { item: { item: 'Domain buy', amount: 50, status: 'due' } }, { res: 'purchases' });
+  await wait(400);
+  assert.equal(records().some((x) => x.type === 'expense'), false);
 });
