@@ -102,6 +102,9 @@ export function AdminSettings() {
   return (
     <Page title={t('الإعدادات', 'Settings')}>
       <div className="set-layout">
+        <select className="select set-picker" aria-label={t('أقسام الإعدادات', 'Settings sections')} value={groups.flatMap((g) => g.items).some((i) => i.id === section && !i.to) ? section : 'general'} onChange={(e) => { const it = groups.flatMap((g) => g.items).find((i) => i.id === e.target.value); if (it?.to) nav(it.to); else nav(`/admin/settings/${e.target.value}`); }}>
+          {groups.map((g) => <optgroup key={g.title} label={g.title}>{g.items.map((i) => <option key={i.id} value={i.id}>{i.to ? `${i.label} ↗` : i.label}</option>)}</optgroup>)}
+        </select>
         <nav className="set-nav" aria-label={t('أقسام الإعدادات', 'Settings sections')}>
           <div className="set-store">{brand.icon ? <img className="set-avatar" src={assetUrl(brand.icon)} alt="" /> : <span className="set-avatar">{initials}</span>}<div><b>{s.site || 'Notch Cloud'}</b><div className="muted latin">{host}</div></div></div>
           <input className="input set-search" placeholder={t('بحث', 'Search')} aria-label={t('بحث في الإعدادات', 'Search settings')} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -316,7 +319,7 @@ export function AdminSettings() {
             </>
           )}
 
-          <div className={`set-save${dirty ? ' is-dirty' : ''}`}>
+          <div className={`set-save${dirty ? ' is-dirty' : ''}`} hidden={section === 'business' || section === 'system'}>
             <span className="muted">{dirty ? t('فيه تغييرات غير محفوظة', 'Unsaved changes') : ''}</span>
             <div className="row-actions"><button type="button" className="btn btn-ghost" disabled={!dirty || busy} onClick={() => setS(saved)}>{t('تراجع', 'Discard')}</button><button className="btn btn-accent" type="submit" disabled={!dirty || busy}>{busy ? '…' : t('حفظ', 'Save')}</button></div>
           </div>
@@ -353,8 +356,8 @@ function BizSync() {
       <p className="muted">{t('كل عميل وفاتورة (بالدفعات والاسترداد) وكل مشتريات من مزوّدين بتتبعت لوحدها لـ Notch Business باسم براند Cloud. الإرسال بيتكرر بأمان: نفس السجل مبيتحسبش مرتين. الاتجاه من هنا لهناك بس.', 'Every client, invoice (with its payments and refunds) and provider purchase is sent to Notch Business under the Cloud brand. Sending again is safe: the same record is never counted twice. One way, from here to there.')}</p>
       {err && <div className="form-error">{err}</div>}{msg && <div className="form-ok">{msg}</div>}
       {!d ? <p className="muted">…</p> : <div className="set-fields">
-        <label className="field"><span>{t('عنوان الاستقبال في Business', 'Business address')}</span><input className="latin" dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/api/cloud/sync" /></label>
-        <label className="field"><span>{t('المفتاح المشترك', 'Shared key')}{d.keyCheck && <small className="muted latin"> · {d.keyCheck.length} chars · {d.keyCheck.sha256_first8}</small>}</span><input className="latin" dir="ltr" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={d.hasKey ? t('محفوظ، اكتب مفتاح جديد لتغييره', 'Saved. Type a new key to change it') : ''} /></label>
+        <label className="field"><span>{t('عنوان الاستقبال في Business', 'Business address')}</span><input className="input latin" dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/api/cloud/sync" /></label>
+        <label className="field"><span>{t('المفتاح المشترك', 'Shared key')}{d.keyCheck && <small className="muted latin"> · {d.keyCheck.length} chars · {d.keyCheck.sha256_first8}</small>}</span><input className="input latin" dir="ltr" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={d.hasKey ? t('محفوظ، اكتب مفتاح جديد لتغييره', 'Saved. Type a new key to change it') : ''} /></label>
         <label className="check"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> {t('شغّل الإرسال', 'Sending on')}</label>
         <div className="row-actions" style={{ gridColumn: '1 / -1' }}>
           <button type="button" className="btn btn-accent btn-sm" disabled={busy} onClick={save}>{t('حفظ', 'Save')}</button>
