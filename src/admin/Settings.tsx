@@ -32,7 +32,7 @@ export function AdminSettings() {
   const groups = useMemo<{ title: string; items: { id: string; label: string; to?: string }[] }[]>(() => [
     { title: t('الشركة', 'Company'), items: [{ id: 'general', label: t('عام', 'General') }, { id: 'branding', label: t('الهوية البصرية', 'Branding') }, { id: 'accounts', label: t('حسابات العملاء', 'Customer accounts') }, { id: 'store', label: t('المتجر والضريبة', 'Store & tax') }, { id: 'terms', label: t('الشروط والأحكام', 'Terms & conditions') }] },
     { title: t('المبيعات', 'Sales'), items: [{ id: 'plans', label: t('الباقات والأسعار', 'Plans & prices'), to: '/admin/plans' }, { id: 'orders', label: t('الطلبات', 'Orders'), to: '/admin/orders' }, { id: 'payments', label: t('وسائل الدفع', 'Payment methods') }, { id: 'coupons', label: t('كوبونات الخصم', 'Coupons') }, { id: 'renewals', label: t('التجديد والمزوّدين', 'Renewals & providers') }, { id: 'tld', label: t('أسعار الدومينات', 'TLD pricing'), to: '/admin/pricing' }, { id: 'purchases', label: t('فواتير الشراء', 'Purchases'), to: '/admin/purchases' }] },
-    { title: t('التطبيقات', 'Apps & tools'), items: [{ id: 'apps', label: t('التطبيقات', 'Apps'), to: '/admin/apps' }, { id: 'email', label: t('الإيميل (SMTP)', 'Email (SMTP)') }, { id: 'emaildesign', label: t('تصميم الإيميلات', 'Email design') }, { id: 'system', label: t('فحص النظام', 'System check') }, { id: 'updates', label: t('التحديثات', 'Updates'), to: '/admin/updates' }, { id: 'activity', label: t('سجل النشاط', 'Activity'), to: '/admin/activity' }] },
+    { title: t('التطبيقات', 'Apps & tools'), items: [{ id: 'apps', label: t('التطبيقات', 'Apps'), to: '/admin/apps' }, { id: 'email', label: t('الإيميل (SMTP)', 'Email (SMTP)') }, { id: 'emaildesign', label: t('تصميم الإيميلات', 'Email design') }, { id: 'system', label: t('فحص النظام', 'System check') }, { id: 'business', label: t('ربط Notch Business', 'Notch Business sync') }, { id: 'updates', label: t('التحديثات', 'Updates'), to: '/admin/updates' }, { id: 'activity', label: t('سجل النشاط', 'Activity'), to: '/admin/activity' }] },
     { title: t('الحساب', 'Account'), items: [{ id: 'account', label: t('حسابي', 'My account'), to: '/admin/account' }] },
   ], [t]);
   if (!s || !saved) return <Page title={t('الإعدادات', 'Settings')}>{err ? <div className="form-error">{err}</div> : <p className="muted">…</p>}</Page>;
@@ -102,6 +102,9 @@ export function AdminSettings() {
   return (
     <Page title={t('الإعدادات', 'Settings')}>
       <div className="set-layout">
+        <select className="select set-picker" aria-label={t('أقسام الإعدادات', 'Settings sections')} value={groups.flatMap((g) => g.items).some((i) => i.id === section && !i.to) ? section : 'general'} onChange={(e) => { const it = groups.flatMap((g) => g.items).find((i) => i.id === e.target.value); if (it?.to) nav(it.to); else nav(`/admin/settings/${e.target.value}`); }}>
+          {groups.map((g) => <optgroup key={g.title} label={g.title}>{g.items.map((i) => <option key={i.id} value={i.id}>{i.to ? `${i.label} ↗` : i.label}</option>)}</optgroup>)}
+        </select>
         <nav className="set-nav" aria-label={t('أقسام الإعدادات', 'Settings sections')}>
           <div className="set-store">{brand.icon ? <img className="set-avatar" src={assetUrl(brand.icon)} alt="" /> : <span className="set-avatar">{initials}</span>}<div><b>{s.site || 'Notch Cloud'}</b><div className="muted latin">{host}</div></div></div>
           <input className="input set-search" placeholder={t('بحث', 'Search')} aria-label={t('بحث في الإعدادات', 'Search settings')} value={q} onChange={(e) => setQ(e.target.value)} />
@@ -276,6 +279,7 @@ export function AdminSettings() {
           )}
 
           {section === 'system' && <SystemCheck />}
+          {section === 'business' && <BizSync />}
 
           {section === 'payments' && (
             <>
@@ -315,7 +319,7 @@ export function AdminSettings() {
             </>
           )}
 
-          <div className={`set-save${dirty ? ' is-dirty' : ''}`}>
+          <div className={`set-save${dirty ? ' is-dirty' : ''}`} hidden={section === 'business' || section === 'system'}>
             <span className="muted">{dirty ? t('فيه تغييرات غير محفوظة', 'Unsaved changes') : ''}</span>
             <div className="row-actions"><button type="button" className="btn btn-ghost" disabled={!dirty || busy} onClick={() => setS(saved)}>{t('تراجع', 'Discard')}</button><button className="btn btn-accent" type="submit" disabled={!dirty || busy}>{busy ? '…' : t('حفظ', 'Save')}</button></div>
           </div>
@@ -327,6 +331,47 @@ export function AdminSettings() {
 
 /** Settings → System check: what the host can and cannot do. */
 type Row = { id: string; ok: boolean; level: 'ok' | 'warn' | 'bad'; detail: string };
+type BizState = { on: boolean; url: string; hasKey: boolean; keyCheck: { length: number; sha256_first8: string } | null; queued: number; last: { at: string; ok: boolean; code: number; error: string; fails: number; skipped?: { external_id: string; reason: string }[] } | null };
+/** Admin → Settings → Notch Business sync: one-way push of clients, invoices (with payments and refunds) and provider purchases. */
+function BizSync() {
+  const { t } = useI18n();
+  const [d, setD] = useState<BizState | null>(null);
+  const [url, setUrl] = useState('');
+  const [key, setKey] = useState('');
+  const [on, setOn] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const take = (r: BizState) => { setD(r); setUrl(r.url); setOn(r.on); setKey(''); };
+  useEffect(() => { api<BizState>('admin/biz').then(take).catch((e) => setErr(errText(e, t))); }, [t]);
+  const run = async (fn: () => Promise<void>) => { setBusy(true); setErr(''); setMsg(''); try { await fn(); } catch (e) { setErr(errText(e, t)); } setBusy(false); };
+  const save = () => run(async () => { take(await post<BizState>('admin/biz-save', { url, key, on })); setMsg(t('اتحفظ', 'Saved')); });
+  const test = () => run(async () => { const r = await post<{ ok: boolean; code: number; error: string }>('admin/biz-test'); setMsg(r.ok ? t('الاتصال شغال والتوقيع مقبول', 'Connected: the signature was accepted') : t(`فشل الاتصال (${r.code || r.error})`, `Connection failed (${r.code || r.error})`)); });
+  const send = () => run(async () => { const r = await post<BizState & { sent: number; error: string }>('admin/biz-send'); take(r); setMsg(r.error ? '' : t(`اتبعت ${r.sent}`, `Sent ${r.sent}`)); if (r.error) setErr(r.error); });
+  const dry = () => run(async () => { const r = await post<{ ok: boolean; would_apply: number; skipped_count: number; skipped_total: number; skipped: { number: string; total: number | null; status: string; external_id: string; reason: string }[]; error: string }>('admin/biz-dry'); if (r.error) setErr(r.error); else setMsg(t(`معاينة بدون كتابة: هيتطبق ${r.would_apply}، واتسكب ${r.skipped_count}`, `Preview, nothing written: ${r.would_apply} would apply, ${r.skipped_count} skipped`) + (r.skipped.length ? ' · ' + r.skipped.slice(0, 8).map((x) => `${x.number || x.external_id} (${x.total ?? ''}): ${x.reason}`).join(' | ') + (r.skipped_total ? ` · ${t('إجمالي اللي اتسكب', 'left-out total')} ${r.skipped_total}` : '') : '')); });
+  const all = () => { if (!window.confirm(t('هيبعت كل العملاء والفواتير والمشتريات الحالية لـ Notch Business. متأكد؟', 'This sends every current client, invoice and purchase to Notch Business. Continue?'))) return; run(async () => { const r = await post<BizState & { sent: number; queued: number; error: string }>('admin/biz-all'); take(r); setMsg(t(`اتحط في الطابور ${r.queued} واتبعت ${r.sent}`, `Queued ${r.queued}, sent ${r.sent}`)); if (r.error) setErr(r.error); }); };
+  return (
+    <div className="set-card">
+      <h3>{t('ربط Notch Business', 'Notch Business sync')}</h3>
+      <p className="muted">{t('كل عميل وفاتورة (بالدفعات والاسترداد) وكل مشتريات من مزوّدين بتتبعت لوحدها لـ Notch Business باسم براند Cloud. الإرسال بيتكرر بأمان: نفس السجل مبيتحسبش مرتين. الاتجاه من هنا لهناك بس.', 'Every client, invoice (with its payments and refunds) and provider purchase is sent to Notch Business under the Cloud brand. Sending again is safe: the same record is never counted twice. One way, from here to there.')}</p>
+      {err && <div className="form-error">{err}</div>}{msg && <div className="form-ok">{msg}</div>}
+      {!d ? <p className="muted">…</p> : <div className="set-fields">
+        <label className="field"><span>{t('عنوان الاستقبال في Business', 'Business address')}</span><input className="input latin" dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/api/cloud/sync" /></label>
+        <label className="field"><span>{t('المفتاح المشترك', 'Shared key')}{d.keyCheck && <small className="muted latin"> · {d.keyCheck.length} chars · {d.keyCheck.sha256_first8}</small>}</span><input className="input latin" dir="ltr" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={d.hasKey ? t('محفوظ، اكتب مفتاح جديد لتغييره', 'Saved. Type a new key to change it') : ''} /></label>
+        <label className="check"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> {t('شغّل الإرسال', 'Sending on')}</label>
+        <div className="row-actions" style={{ gridColumn: '1 / -1' }}>
+          <button type="button" className="btn btn-accent btn-sm" disabled={busy} onClick={save}>{t('حفظ', 'Save')}</button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !d.hasKey} onClick={test}>{t('جرّب الاتصال', 'Test connection')}</button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !d.hasKey} onClick={dry}>{t('معاينة بدون كتابة', 'Preview (writes nothing)')}</button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !d.on} onClick={send}>{t(`ابعت المتبقي (${d.queued})`, `Send queued (${d.queued})`)}</button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !d.on} onClick={all}>{t('ابعت كل حاجة (مرة واحدة)', 'Send everything (once)')}</button>
+        </div>
+        {d.last && <p className="muted latin" style={{ gridColumn: '1 / -1' }}>{d.last.at} · {d.last.ok ? 'OK' : `${d.last.error} (x${d.last.fails})`}{d.last.skipped?.length ? ` · skipped ${d.last.skipped.length}: ${d.last.skipped.map((x) => `${x.external_id} ${x.reason}`).join('; ')}` : ''}</p>}
+      </div>}
+    </div>
+  );
+}
+
 function SystemCheck() {
   const { t } = useI18n();
   const [d, setD] = useState<{ rows: Row[]; php: string; storage: string; time: string } | null>(null);
