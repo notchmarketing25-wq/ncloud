@@ -152,6 +152,7 @@ function sql_write(PDO $pdo, $old, $new) {
     }
 }
 
+require_once __DIR__ . '/biz.php';
 function db_read() {
     if (use_sql()) {
         try { return sql_read(nc_pdo()); } catch (Exception $e) { db_fail($e); }
@@ -176,6 +177,7 @@ function db_update($fn) {
             $old = sql_read($pdo);
             $db = $old;
             $ret = $fn($db);
+            biz_enqueue($old, $db);
             sql_write($pdo, $old, $db);
             $pdo->commit();
             $pdo->query("SELECT RELEASE_LOCK('nc_db')");
@@ -189,7 +191,9 @@ function db_update($fn) {
     $lock = fopen(NC_DATA . '/db.lock', 'c');
     if (!$lock || !flock($lock, LOCK_EX)) { fail('storage busy', 503); }
     $db = db_read();
+    $old = $db;
     $ret = $fn($db);
+    biz_enqueue($old, $db);
     $tmp = NC_DB . '.tmp';
     if (file_put_contents($tmp, NC_GUARD . json_encode($db, JSON_UNESCAPED_UNICODE), LOCK_EX) === false || !rename($tmp, NC_DB)) {
         flock($lock, LOCK_UN); fail('could not save data', 500);
@@ -1365,6 +1369,7 @@ switch ($r) {
         if ($k === '' || !isset($_GET['key']) || !hash_equals($k, (string) $_GET['key'])) { fail('forbidden', 403); }
         $r2 = nc_daily(true);
         require_once __DIR__ . '/providers.php'; ops_backup_daily(); reg_auto_renew(); autopay_run();
+        try { biz_flush(true); } catch (Exception $e) { /* retried next run */ }
         out(array('ok' => true, 'created' => isset($r2['created']) ? $r2['created'] : 0));
 
     case 'orders/pay':
@@ -2895,6 +2900,50 @@ switch ($r) {
         if (!empty($d['dnsOff'])) { fail('DNS management is turned off for this domain', 403); }
         $res = mail_dns_apply($d['id'], $u, !empty($b['dkim']), true);
         out(array('ok' => true, 'added' => $res['added'], 'warning' => $res['warning']));
+
+    case 'admin/biz':
+    case 'admin/biz-save':
+    case 'admin/biz-test':
+    case 'admin/biz-send':
+    case 'admin/biz-all':
+        // Notch Business sync: settings, a signed test, send now, and the one-off "send everything".
+        $me = need_admin();
+        require_once __DIR__ . '/providers.php';
+        $status = function ($db) { $c = biz_cfg($db); $q = meta_get($db, 'bizQueue', array()); $k = biz_key($db);
+            return array('on' => $c['on'], 'url' => $c['url'], 'hasKey' => $k !== '', 'keyCheck' => $k === '' ? null : array('length' => strlen($k), 'sha256_first8' => substr(hash('sha256', $k), 0, 8)), 'queued' => is_array($q) ? count($q) : 0, 'last' => meta_get($db, 'bizLast', null)); };
+        if ($r === 'admin/biz') { out($status(db_read())); }
+        require_post();
+        $b = body();
+        if ($r === 'admin/biz-save') {
+            $url = isset($b['url']) ? trim((string) $b['url']) : '';
+            if ($url !== '' && !biz_url_ok($url)) { fail('the address must start with https://', 422); }
+            $key = isset($b['key']) ? biz_clean_key($b['key']) : '';
+            if ($key !== '' && strlen($key) < 16) { fail('the shared key is too short', 422); }
+            $sealed = $key !== '' ? mail_seal($key) : '';
+            $on = !empty($b['on']);
+            $err = db_update(function (&$db) use ($url, $sealed, $on, $me) {
+                $c = biz_cfg($db); $c['url'] = $url; if ($sealed !== '') { $c['secret'] = $sealed; } $c['on'] = $on;
+                if ($on && ($c['url'] === '' || $c['secret'] === '')) { return 'enter the address and the shared key first'; }
+                $db['meta']['bizSync'] = $c; log_act($db, $me, 'biz-sync-' . ($on ? 'on' : 'off'), $c['url']); return '';
+            });
+            if ($err !== '') { fail($err, 422); }
+            out($status(db_read()));
+        }
+        $db = db_read();
+        if ($r === 'admin/biz-test') {
+            $c = biz_cfg($db); $k = biz_key($db);
+            if ($c['url'] === '' || $k === '') { fail('enter the address and the shared key first', 422); }
+            list($code, $res, $err) = biz_post($c['url'], $k, array('source' => 'cloud', 'version' => 1, 'sent_at' => gmdate('c'), 'ping' => true, 'records' => array()));
+            out(array('ok' => $code >= 200 && $code < 300 && is_array($res) && !empty($res['ok']), 'code' => $code, 'error' => $err, 'answer' => $res));
+        }
+        if ($r === 'admin/biz-all') {
+            if (!biz_ready($db)) { fail('turn the sync on first', 409); }
+            $n = db_update(function (&$d) use ($me) { $n = biz_queue_all($d); log_act($d, $me, 'biz-sync-all', (string) $n); return $n; });
+            $out = biz_flush(true, 40); $out['queued'] = $n; out($out + $status(db_read()));
+        }
+        $out = biz_flush(true, 40); $left = $out['left'];
+        for ($i = 0; $i < 10 && $left > 0 && $out['error'] === ''; $i++) { $out2 = biz_flush(true, 40); $out['sent'] += $out2['sent']; $left = $out2['left']; $out['error'] = $out2['error']; }
+        out(array('sent' => $out['sent'], 'error' => $out['error']) + $status(db_read()));
 
     case 'admin/activity':
         need_admin();
