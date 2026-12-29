@@ -23,7 +23,7 @@ if (!files['index.html']) throw new Error('dist/index.html missing: run `npm run
 mkdirSync(join(root, 'release'), { recursive: true });
 
 // The one-file installer also carries the PHP API.
-const installFiles = { ...files, 'api/index.php': new Uint8Array(Buffer.from(readFileSync(join(root, 'server', 'api', 'index.php'), 'utf8').replace('__NC_VERSION__', pkg.version))), 'api/schema.php': new Uint8Array(readFileSync(join(root, 'server', 'api', 'schema.php'))), 'nc-api.php': new Uint8Array(Buffer.from("<?php\n// Same API, reachable at the site root for hosts that do not serve the api/ folder.\nrequire __DIR__ . '/api/index.php';\n")), 'api/providers.php': new Uint8Array(readFileSync(join(root, 'server', 'api', 'providers.php'))), 'api/update.php': new Uint8Array(readFileSync(join(root, 'server', 'api', 'update.php'))) };
+const installFiles = { ...files, 'api/index.php': new Uint8Array(Buffer.from(readFileSync(join(root, 'server', 'api', 'index.php'), 'utf8').replace('__NC_VERSION__', pkg.version))), 'api/schema.php': new Uint8Array(readFileSync(join(root, 'server', 'api', 'schema.php'))), 'nc-api.php': new Uint8Array(Buffer.from("<?php\n// Same API, reachable at the site root for hosts that do not serve the api/ folder.\nrequire __DIR__ . '/api/index.php';\n")), 'api/providers.php': new Uint8Array(readFileSync(join(root, 'server', 'api', 'providers.php'))), 'api/update.php': new Uint8Array(readFileSync(join(root, 'server', 'api', 'update.php'))), 'api/biz.php': new Uint8Array(readFileSync(join(root, 'server', 'api', 'biz.php'))) };
 
 // Version history shown in Admin → Updates: every release's notes (release/notes/X.Y.Z.json).
 const notesDir = join(root, 'release', 'notes');
