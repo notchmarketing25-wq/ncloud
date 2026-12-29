@@ -29,12 +29,11 @@
   "assets/unbounded-latin-700-normal-CaoNriVp.woff2": "f54caf9861f479787969dc185975ed2390fa0b26",
   "favicon.svg": "149c15c8620bf0e1908c28f7c3ddaae6b46cf09a",
   "index.html": "8a22e6422ae7ea873f8e4f61329077daf00c967a",
-  "api/index.php": "b096a2508d587754a3f3fcaf529e2079a305767d",
+  "api/index.php": "84c03ab96e04f8a0b9c8922f5fa539654ea855c2",
   "api/schema.php": "9325643d44231669f35e94a97e829af220817556",
   "nc-api.php": "5f5772b409b9d3f8b934691be7e33a17fd49ebcd",
   "api/providers.php": "6b630a5d67b6bcf0ec15f491547c76d20d6bdd76",
   "api/update.php": "5f0f8ae5cbaa3eaeac36aa96f4b4ecdee2192c92",
-  "api/biz.php": "d4b8491f059bb2a59d80dc1260f532df05164378",
-  "api/changelog.json": "4f85321af5016672fc5130d317f3527dbaa42535"
+  "api/changelog.json": "3628ffeae47b879f28057ab8313f66afe851cc27"
  }
 }
